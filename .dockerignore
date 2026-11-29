@@ -1,0 +1,13 @@
+.git
+.github
+.idea
+.venv
+__pycache__
+.DS_Store
+DB
+IMAGES
+repos
+QUIZ
+db_server.log
+secretkey.txt
+openrouterapikey.txt

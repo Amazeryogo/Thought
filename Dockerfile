@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+# git is needed for the repository hosting feature
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+RUN chmod +x docker-entrypoint.sh
+
+ENV PORT=8080 \
+    IMAGES_PATH=IMAGES/ \
+    REPOS_PATH=repos/ \
+    QUIZ_PATH=QUIZ/ \
+    PYTHONUNBUFFERED=1
+
+# Persistent data: database, uploaded images, git repos, quiz files
+VOLUME ["/app/DB", "/app/IMAGES", "/app/repos", "/app/QUIZ"]
+
+EXPOSE 8080
+
+ENTRYPOINT ["./docker-entrypoint.sh"]

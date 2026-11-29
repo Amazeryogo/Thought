@@ -1,0 +1,17 @@
+services:
+  thought:
+    build: .
+    image: thought
+    ports:
+      - "8080:8080"
+    environment:
+      - SECRET_KEY
+      - OPENROUTER_API_KEY
+      - MAIL_USERNAME
+      - MAIL_PASSWORD
+    volumes:
+      - ./DB:/app/DB
+      - ./IMAGES:/app/IMAGES
+      - ./repos:/app/repos
+      - ./QUIZ:/app/QUIZ
+    restart: unless-stopped
