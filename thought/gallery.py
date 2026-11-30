@@ -1,13 +1,3 @@
-"""Stories and gallery albums.
-
-Stories are photos or videos that disappear 24 hours after they're posted. The
-person who posted one can add it to their gallery (and to an album) before then.
-Who can see stories follows the same rules as the gallery: private accounts only
-show them to followers, and blocking hides them both ways.
-
-Albums are named groups of gallery photos and videos, managed on /gallery. A file
-can be in several albums; deleting an album keeps its files in the gallery.
-"""
 import os
 import time
 import uuid
@@ -15,10 +5,10 @@ import shutil
 from datetime import datetime
 
 from flask import render_template, request, redirect, url_for, flash, abort, jsonify, send_from_directory
-from flask_login import login_required, current_user
+from thought.auth import login_required, current_user
 from werkzeug.utils import secure_filename
 
-from thought.core import app, db, IMAGED, ASCENDING, DESCENDING
+from thought.core import app, db, IMAGED, ASCENDING
 from thought.models import User, Messages, get_username
 from thought.moderation import auto_flag, name_is_clean
 from thought.limits import text_fits, text_written, TEXT_FULL
@@ -28,13 +18,11 @@ from thought.routes import (gallery_dir, gallery_media, can_see_gallery, allowed
 
 STORY_SECONDS = 24 * 3600
 STORY_MAX_BYTES = int(os.environ.get("STORY_MAX_MB", "1024")) * 1024 * 1024
-STORY_MAX_ACTIVE = 50  # live stories per person
+STORY_MAX_ACTIVE = 50
 STORY_OPTIONS = ("allow_likes", "allow_replies", "allow_shares")
 REPLY_MAX = 500
 CAPTION_MAX = 200
 
-
-# ---------------------------------------------------------------- albums
 
 def user_albums(user_id):
     return list(db.albumsdb.find({"user_id": user_id}).sort("created_at", ASCENDING))
@@ -48,7 +36,6 @@ def _own_album(album_id):
 
 
 def _own_media_names(names):
-    """Keep only names that really are files in the current user's gallery."""
     folder = gallery_dir(current_user._id)
     return [n for n in names if n == secure_filename(n) and allowed_file(n) and os.path.isfile(os.path.join(folder, n))]
 
@@ -59,7 +46,6 @@ def add_to_album(album_id, names):
 
 
 def album_from_form(form):
-    """Album chosen on an upload form: an existing one, or a new one by name. Returns its id or None."""
     album_id = form.get("album_id") or ""
     if album_id == "__new__":
         name = (form.get("new_album") or "").strip()[:60]
@@ -78,7 +64,6 @@ def album_from_form(form):
 
 
 def media_with_albums(user_id):
-    """gallery_media() plus the ids of the albums each item is in."""
     videos, images = gallery_media(user_id)
     albums = user_albums(user_id)
     where = {}
@@ -87,7 +72,6 @@ def media_with_albums(user_id):
             where.setdefault(n, []).append(a["_id"])
     for item in videos + images:
         item["albums"] = where.get(item["name"], [])
-    # Albums with at least one existing item, for the profile's filter chips
     names = {i["name"] for i in videos + images}
     for a in albums:
         a["count"] = len([n for n in a.get("items", []) if n in names])
@@ -118,7 +102,6 @@ def gallery_manage():
 @app.route("/gallery/<username>")
 @login_required
 def gallery_view(username):
-    """Anyone's whole gallery as a grid, with a full-screen viewer."""
     owner = User.get_by_username(username)
     if not owner or not can_see_gallery(owner._id):
         abort(404)
@@ -205,8 +188,6 @@ def gallery_bulk():
     return redirect(back)
 
 
-# ---------------------------------------------------------------- stories
-
 def _story_dir(user_id):
     return os.path.join(IMAGED, "users", secure_filename(user_id), "stories")
 
@@ -218,8 +199,7 @@ def _story_path(s):
 _last_purge = [0.0]
 
 
-def purge_expired_stories():
-    """Delete expired stories and their files. Runs at most once a minute."""
+def purge_stories():
     now = time.time()
     if now - _last_purge[0] < 60:
         return
@@ -237,8 +217,7 @@ def active_stories(user_id):
 
 
 def stories_bar():
-    """Story rings for the feed: you first, then people you follow with stories."""
-    purge_expired_stories()
+    purge_stories()
     me = current_user._id
     blocked = current_user.json().get("blocked_users", [])
     people = [me] + [u for u in current_user.get_following() if u not in blocked]
@@ -266,19 +245,17 @@ def has_active_story(user_id):
 
 
 @app.context_processor
-def inject_story_helpers():
+def story_helpers():
     return dict(has_active_story=has_active_story)
 
 
 def story_defaults(user_id):
-    """Which of likes / replies / shares a person allows, as last chosen (all on to start)."""
     user = db.userdb.find_one({"_id": user_id}) or {}
     prefs = user.get("story_prefs") or {}
     return {k: bool(prefs.get(k, True)) for k in STORY_OPTIONS}
 
 
 def _options_from(data, fallback):
-    """Read the three switches from a form or JSON body; save them as this person's new defaults."""
     opts = {}
     for k in STORY_OPTIONS:
         v = data.get(k, fallback[k])
@@ -288,11 +265,10 @@ def _options_from(data, fallback):
 
 
 def story_allows(s, option):
-    return s.get(option, True)  # stories from before these options allow everything
+    return s.get(option, True)
 
 
 def publish_story(sid, ext, caption, options=None):
-    """Record a story whose file is already at _story_dir(me)/<sid>.<ext>."""
     caption = caption.strip()[:CAPTION_MAX]
     now = time.time()
     opts = options or story_defaults(current_user._id)
@@ -340,7 +316,7 @@ def story_new():
 @app.route("/stories/<username>")
 @login_required
 def story_view(username):
-    purge_expired_stories()
+    purge_stories()
     user = User.get_by_username(username)
     if not user or not can_see_gallery(user._id):
         abort(404)
@@ -362,16 +338,14 @@ def story_view(username):
     start = 0
     if not is_me:
         start = next((i for i, s in enumerate(stories) if current_user._id not in s.get("viewers", [])), 0)
-    # Where "next" goes after the last story: the next person in the bar with unseen stories
     following = [b for b in stories_bar()[1:] if not b["seen"] and b["user_id"] != user._id]
     return render_template("stories/view.html", owner=user, stories=stories, is_me=is_me, start=start,
                            next_user=following[0]["username"] if following else None,
-                           share_to=[] if is_me else _share_suggestions(),
+                           share_to=[] if is_me else _share_names(),
                            albums=user_albums(current_user._id) if is_me else [])
 
 
-def _share_suggestions():
-    """People to suggest when sharing a story: whoever I follow and whoever follows me."""
+def _share_names():
     me = current_user.json()
     ids = list(dict.fromkeys(me.get("following", []) + me.get("followers", [])))[:100]
     names = [u["username"] for u in (db.userdb.find_one({"_id": i}) for i in ids) if u]
@@ -410,28 +384,25 @@ def story_seen(story_id):
 @app.route("/stories/<story_id>/viewers")
 @login_required
 def story_viewers(story_id):
-    """Who has seen one of my stories, most recent first."""
     s = db.storiesdb.find_one({"_id": story_id, "user_id": current_user._id})
     if not s:
         abort(404)
     now, seen_at = time.time(), s.get("seen_at", {})
     ids = s.get("viewers", [])
-    # Newest first; views recorded before times were kept fall back to viewing order
     order = sorted(range(len(ids)), key=lambda k: (seen_at.get(ids[k], 0), k), reverse=True)
     viewers = []
     for k in order:
         uid = ids[k]
         user = db.userdb.find_one({"_id": uid})
         if not user:
-            continue  # deleted account
+            continue
         at = seen_at.get(uid)
         viewers.append({"username": user["username"], "avatar": User.avatar(uid),
                         "ago": f"{_ago(now - at)} ago" if at else "", "liked": uid in s.get("likes", [])})
     return jsonify(viewers=viewers, count=len(viewers), likes=len(s.get("likes", [])))
 
 
-def _live_story_for_viewer(story_id):
-    """A live story someone else posted that the current user may see."""
+def _live_story(story_id):
     s = db.storiesdb.find_one({"_id": story_id})
     if not s or s["expires"] < time.time() or s["user_id"] == current_user._id or not can_see_gallery(s["user_id"]):
         abort(404)
@@ -445,7 +416,7 @@ def _err(message, status=400):
 @app.route("/stories/<story_id>/like", methods=["POST"])
 @login_required
 def story_like(story_id):
-    s = _live_story_for_viewer(story_id)
+    s = _live_story(story_id)
     if not story_allows(s, "allow_likes"):
         return _err("Likes are turned off for this story.", 403)
     me = current_user._id
@@ -457,7 +428,7 @@ def story_like(story_id):
 @app.route("/stories/<story_id>/reply", methods=["POST"])
 @login_required
 def story_reply(story_id):
-    s = _live_story_for_viewer(story_id)
+    s = _live_story(story_id)
     if not story_allows(s, "allow_replies"):
         return _err("Replies are turned off for this story.", 403)
     raw = str((request.get_json(silent=True) or {}).get("text") or "").strip()[:REPLY_MAX]
@@ -476,7 +447,7 @@ def story_reply(story_id):
 @app.route("/stories/<story_id>/share", methods=["POST"])
 @login_required
 def story_share(story_id):
-    s = _live_story_for_viewer(story_id)
+    s = _live_story(story_id)
     if not story_allows(s, "allow_shares"):
         return _err("Sharing is turned off for this story.", 403)
     to = User.get_by_username(str((request.get_json(silent=True) or {}).get("to") or "").strip().lstrip("@"))

@@ -11,8 +11,8 @@
     <div class="d-flex align-items-center gap-2 py-2 border-top">
       <img src="{{ User.avatar(r._id) }}" class="avatar" style="width: 32px; height: 32px;" alt="">
       <a href="/{{ r.username }}" class="fw-bold flex-grow-1">{{ r.username }}</a>
-      <form action="{{ url_for('handle_group_request', action='accept', group_id=group._id, user_id=r._id) }}" method="POST"><button class="btn btn-sm btn-dark rounded-pill">Accept</button></form>
-      <form action="{{ url_for('handle_group_request', action='reject', group_id=group._id, user_id=r._id) }}" method="POST"><button class="btn btn-sm btn-outline-dark rounded-pill">Decline</button></form>
+      <form action="{{ url_for('answer_join', action='accept', group_id=group._id, user_id=r._id) }}" method="POST"><button class="btn btn-sm btn-dark rounded-pill">Accept</button></form>
+      <form action="{{ url_for('answer_join', action='reject', group_id=group._id, user_id=r._id) }}" method="POST"><button class="btn btn-sm btn-outline-dark rounded-pill">Decline</button></form>
     </div>
     {% else %}
     <p class="small text-body-secondary mb-0">No pending requests.</p>

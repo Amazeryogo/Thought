@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  <a href="{{ url_for('journal') }}" class="small text-body-secondary text-decoration-none d-inline-flex align-items-center gap-1 mb-3"><span class="material-symbols-outlined fs-6">arrow_back</span>Journal</a>
+  <div class="card">
+    <div class="card-body p-4">
+      <div class="d-flex align-items-start gap-2 mb-1">
+        <h1 class="h3 mb-0 me-auto">{{ note.title }}</h1>
+        <a href="{{ url_for('journal_edit', note_id=note._id) }}" class="btn btn-sm btn-outline-dark rounded-pill">Edit</a>
+        <form action="{{ url_for('journal_publish', note_id=note._id) }}" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-dark rounded-pill" title="Make a draft post from this note">Turn into post</button>
+        </form>
+        <form action="{{ url_for('journal_delete', note_id=note._id) }}" method="POST" onsubmit="return confirm('Delete this note?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-danger rounded-pill">Delete</button>
+        </form>
+      </div>
+      <div class="small text-body-secondary mb-4">Updated {{ note.updated|format_timestamp }}</div>
+      <div class="note-body markdown-body">{{ html }}</div>
+    </div>
+  </div>
+
+  <div class="card my-4">
+    <h2 class="card-header h6 py-3 mb-0">Linked from {{ backlinks|length }} note{{ 's' if backlinks|length != 1 }}</h2>
+    {% if backlinks %}
+    <div class="list-group list-group-flush">
+      {% for b in backlinks %}
+      <a href="{{ url_for('journal_note', note_id=b._id) }}" class="list-group-item list-group-item-action">{{ b.title }}</a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card-body small text-body-secondary">No other note links here yet. Write <code>[[{{ note.title }}]]</code> in another note.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -25,16 +25,16 @@
 
         <div class="collapse navbar-collapse" id="nav">
           {% set nav_items = [
-            ('/home', 'home', 'Home'),
+            ('/home', 'home', 'Feed'),
+            ('/explore', 'explore', 'Discover'),
+            ('/journal', 'edit_note', 'Journal'),
             ('/me', 'person', 'Profile'),
             ('/messaging/dashboard', 'chat', 'Messages'),
-            ('/explore', 'explore', 'Explore'),
             ('/notifications', 'notifications', 'Notifications'),
             ('/bookmarks', 'bookmark', 'Bookmarks'),
             ('/groups', 'groups', 'Communities'),
             ('/files', 'folder', 'Files'),
           ] %}
-          {% if quiz_enabled %}{% set nav_items = nav_items + [('/quiz', 'quiz', 'Study')] %}{% endif %}
           {% if current_user.is_authenticated and is_moderator %}{% set nav_items = nav_items + [('/moderation', 'shield_person', 'Moderation')] %}{% endif %}
           <ul class="navbar-nav me-auto">
             {% for href, icon, label in nav_items %}
@@ -81,6 +81,7 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"></script>
     <script src="{{ url_for('static', filename='js/base.js') }}"></script>
     <script src="{{ url_for('static', filename='js/_post.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/send-post.js') }}"></script>
     <script>
       function updateNotifCount() {
         fetch('/api/notifications/unread_count')

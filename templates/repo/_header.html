@@ -39,6 +39,8 @@
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'code' }}" href="{{ url_for('repo_view', username=owner_name, reponame=repo.name, ref=ref) if ref else url_for('repo_view', username=owner_name, reponame=repo.name) }}">Code</a></li>
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'commits' }}" href="{{ url_for('repo_commits', username=owner_name, reponame=repo.name, ref=ref or 'main') }}">Commits</a></li>
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'branches' }}" href="{{ url_for('repo_branches', username=owner_name, reponame=repo.name) }}">Branches</a></li>
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'issues' }}" href="{{ url_for('issues', username=owner_name, reponame=repo.name) }}">Issues</a></li>
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'pulls' }}" href="{{ url_for('issues', username=owner_name, reponame=repo.name, kind='pulls') }}">Pull requests</a></li>
 </ul>
 
 <script>

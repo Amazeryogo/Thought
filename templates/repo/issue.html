@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "repo/_header.html" %}
+  {% set is_pull = item.kind == 'pull' %}
+  {% set author = User.get_by_id(item.author) %}
+  <h2 class="h3 mb-1">{{ item.title }} <span class="text-body-secondary fw-normal">#{{ item.number }}</span></h2>
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-4 small">
+    <span class="badge rounded-pill issue-badge issue-{{ item.state }}">{{ item.state|capitalize }}</span>
+    <span class="text-body-secondary">{{ author.username if author else 'someone' }} opened this {{ item.created|format_timestamp }}{% if is_pull %} · wants to merge <code>{{ item.source }}</code> into <code>{{ item.target }}</code>{% endif %}</span>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body markdown-body">{{ item.body|markdown if item.body else '' }}{% if not item.body %}<span class="text-body-secondary small">No description.</span>{% endif %}</div>
+  </div>
+
+  {% if is_pull %}
+    {% if merge is defined and item.state == 'open' %}
+    <div class="card mb-3 border-{{ 'success' if merge.ok else 'warning' }}">
+      <div class="card-body d-flex flex-wrap align-items-center gap-3">
+        <span class="material-symbols-outlined">{{ 'check_circle' if merge.ok else 'error' }}</span>
+        <div class="me-auto small">{% if merge.ok %}{{ 'This can be merged by moving ' ~ item.target ~ ' forward.' if merge.ff else 'No conflicts. This can be merged.' }}{% else %}{{ merge.why }}{% endif %}</div>
+        {% if merge.ok and is_owner %}
+        <form method="POST" action="{{ url_for('issue_merge', username=owner_name, reponame=repo.name, number=item.number) }}" onsubmit="return confirm('Merge {{ item.source }} into {{ item.target }}?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-dark rounded-pill px-4">Merge</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+    {% if commits %}
+    <div class="card mb-3">
+      <div class="card-header small fw-semibold">{{ commits|length }} commit{{ 's' if commits|length != 1 }}</div>
+      <div class="list-group list-group-flush">
+        {% for c in commits %}
+        <a class="list-group-item list-group-item-action small d-flex gap-2" href="{{ url_for('repo_commit', username=owner_name, reponame=repo.name, sha=c.hash) }}">
+          <code>{{ c.hash[:7] }}</code><span class="text-truncate">{{ c.message }}</span><span class="ms-auto text-body-secondary text-nowrap">{{ c.author }}</span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    {% if files is defined %}
+    <details class="mb-4" {{ 'open' if files|length <= 5 }}>
+      <summary class="mb-2 fw-semibold">Changes ({{ files|length }} file{{ 's' if files|length != 1 }})</summary>
+      {% include "repo/_diff.html" %}
+    </details>
+    {% endif %}
+  {% endif %}
+
+  {% for c in comments %}
+  {% set who = User.get_by_id(c.user_id) %}
+  <div class="d-flex gap-3 mb-3">
+    <img class="avatar" src="{{ User.avatar(who.username) if who else '/static/noavatar.jpeg' }}" alt="" style="width: 36px; height: 36px;">
+    <div class="card flex-grow-1 min-w-0">
+      <div class="card-header py-2 small"><strong>{{ who.username if who else 'someone' }}</strong> <span class="text-body-secondary">{{ c.ts|format_timestamp }}</span></div>
+      <div class="card-body markdown-body py-2">{{ c.body|markdown }}</div>
+    </div>
+  </div>
+  {% endfor %}
+
+  <form method="POST" action="{{ url_for('issue_comment', username=owner_name, reponame=repo.name, number=item.number) }}" class="mb-3" id="end">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <textarea class="form-control mb-2" name="body" rows="4" placeholder="Leave a comment" required maxlength="20000"></textarea>
+    <div class="d-flex gap-2">
+      <button class="btn btn-dark rounded-pill px-4">Comment</button>
+    </div>
+  </form>
+  {% if item.state != 'merged' and (is_owner or item.author == current_user._id) %}
+  <form method="POST" action="{{ url_for('issue_state', username=owner_name, reponame=repo.name, number=item.number) }}" class="mb-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-outline-dark rounded-pill px-4">{{ 'Close' if item.state == 'open' else 'Reopen' }} {{ 'pull request' if is_pull else 'issue' }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

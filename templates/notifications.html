@@ -25,10 +25,10 @@
                             {% elif n.type == 'follow_request' %}
                                 wants to follow you.
                                 <div class="mt-2">
-                                    <form action="{{ url_for('handle_follow_request', action='accept', user_id=n.sender_id) }}" method="POST" style="display: inline;">
+                                    <form action="{{ url_for('answer_follow', action='accept', user_id=n.sender_id) }}" method="POST" style="display: inline;">
                                         <button class="btn btn-sm btn-success rounded-pill">Accept</button>
                                     </form>
-                                    <form action="{{ url_for('handle_follow_request', action='reject', user_id=n.sender_id) }}" method="POST" style="display: inline;">
+                                    <form action="{{ url_for('answer_follow', action='reject', user_id=n.sender_id) }}" method="POST" style="display: inline;">
                                         <button class="btn btn-sm btn-outline-danger rounded-pill">Reject</button>
                                     </form>
                                 </div>

@@ -25,7 +25,7 @@
                                   data-type="followers"
                                   class="hover-follow text-primary"
                                   style="cursor: pointer;">
-                                {{ user.get_followers_number() }}
+                                {{ user.count_followers() }}
                             </span>
                         </p>
                         <p class="mb-3">
@@ -35,7 +35,7 @@
                                   data-type="following"
                                   class="hover-follow text-primary"
                                   style="cursor: pointer;">
-                                {{ user.get_following_number() }}
+                                {{ user.count_following() }}
                             </span>
                         </p>
                     </div>

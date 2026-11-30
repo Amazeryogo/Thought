@@ -1,18 +1,3 @@
-"""Chunked, resumable uploads for the gallery, Files page, stories and community files.
-
-A browser sends each file in pieces of CHUNK_BYTES (well under Cloudflare's
-100 MB per-request limit), one request per piece:
-
-    POST /api/uploads/start            {target, name, size, group_id?} -> {id, chunk_size, received}
-    PUT  /api/uploads/<id>?offset=N    raw bytes              -> {received}
-    GET  /api/uploads/<id>                                    -> {received}  (to resume)
-    POST /api/uploads/<id>/finish      {album_id | visibility, password | caption} -> {ok, ...}
-    DELETE /api/uploads/<id>                                  (cancel)
-
-Progress is simply the size of the .part file on disk, so any gunicorn worker
-can take the next piece and an interrupted upload continues where it stopped.
-Hundreds of files and many gigabytes work, within each user's quota.
-"""
 import os
 import time
 import uuid
@@ -21,7 +6,7 @@ import secrets
 from datetime import datetime
 
 from flask import request, jsonify
-from flask_login import login_required, current_user
+from thought.auth import login_required, current_user
 from werkzeug.utils import secure_filename
 from werkzeug.exceptions import NotFound
 
@@ -34,15 +19,14 @@ from thought.communities import load_group, can as group_can, _files_dir, GROUP_
 from thought.moderation import name_is_clean
 
 CHUNK_BYTES = 32 * 1024 * 1024
-GALLERY_MAX_BYTES = int(os.environ.get("GALLERY_MAX_MB", "2048")) * 1024 * 1024  # one photo or video
-STORAGE_QUOTA_BYTES = filestore.QUOTA_BYTES  # gallery and Files page share one allowance
-DISK_RESERVE_BYTES = int(os.environ.get("DISK_RESERVE_MB", "1024")) * 1024 * 1024  # always leave this much free
+GALLERY_MAX_BYTES = int(os.environ.get("GALLERY_MAX_MB", "2048")) * 1024 * 1024
+STORAGE_QUOTA_BYTES = filestore.QUOTA_BYTES
+DISK_RESERVE_BYTES = int(os.environ.get("DISK_RESERVE_MB", "1024")) * 1024 * 1024
 STALE_SECONDS = 24 * 3600
 TARGETS = ("gallery", "files", "story", "group")
 
 
 def _tmp_dir(target):
-    # Next to where the file ends up, so finishing is a rename rather than a copy
     base = (IMAGED or "IMAGES") if target in ("gallery", "story") else filestore.FILES_PATH
     return os.path.join(base, ".uploads")
 
@@ -66,12 +50,10 @@ def _own(upload_id):
 
 
 def _pending_bytes(user_id, target):
-    """Space already promised to this user's unfinished uploads."""
     return sum(u["size"] for u in db.uploads.find({"user_id": user_id, "target": target}))
 
 
-def _group_pending_bytes(group_id):
-    """Space promised to everyone's unfinished uploads to one community."""
+def _group_pending(group_id):
     return sum(u["size"] for u in db.uploads.find({"target": "group", "group_id": group_id}))
 
 
@@ -86,8 +68,7 @@ def group_files_used(group_id):
     return sum(r.get("size", 0) for r in db.groupfiles.find({"group_id": group_id}))
 
 
-def _group_for_upload(group_id):
-    """The community, if the current user may upload files to it."""
+def _upload_group(group_id):
     try:
         g = load_group(group_id) if group_id else None
     except NotFound:
@@ -146,12 +127,12 @@ def upload_start():
             limit, quota = filestore.MAX_FILE_BYTES, STORAGE_QUOTA_BYTES
             used = filestore.storage_used(uid) + _pending_bytes(uid, "gallery") + _pending_bytes(uid, "files")
         else:
-            g = _group_for_upload(str(body.get("group_id") or ""))
+            g = _upload_group(str(body.get("group_id") or ""))
             if not g:
                 return _err("You can't upload files to this community.", 403)
             group_id = g["_id"]
             limit, quota = filestore.MAX_FILE_BYTES, GROUP_FILES_QUOTA
-            used = group_files_used(group_id) + _group_pending_bytes(group_id)
+            used = group_files_used(group_id) + _group_pending(group_id)
 
     if size > limit:
         return _err(f"Larger than the {limit // (1024 * 1024)} MB limit per file.")
@@ -186,7 +167,6 @@ def upload_chunk(upload_id):
     except ValueError:
         offset = -1
     if offset != received:
-        # A retry of a piece that already arrived, or a gap: tell the browser where to continue
         return jsonify(ok=False, received=received, error="offset mismatch"), 409
     left = min(up["size"] - received, CHUNK_BYTES)
     written = 0
@@ -200,7 +180,6 @@ def upload_chunk(upload_id):
                 break
             out.write(chunk)
     if written > left:
-        # More data than the file was declared to be: cut back to where this piece started
         with open(_part(up), "ab") as out:
             out.truncate(received)
         return _err("More data than expected.")
@@ -228,7 +207,6 @@ def upload_finish(upload_id):
 
 
 def _finish_gallery(up, body):
-    # Prefix so two uploads called video.mp4 don't overwrite each other
     filename = f"{uuid.uuid4().hex[:8]}_{secure_filename(up['name']) or 'upload.' + up['name'].rsplit('.', 1)[-1]}"
     if not allowed_file(filename):
         raise ValueError("Unsupported file type.")
@@ -276,8 +254,8 @@ def _finish_story(up, body):
 
 
 def _finish_group(up, body):
-    g = _group_for_upload(up.get("group_id"))
-    if not g:  # permission taken away while uploading
+    g = _upload_group(up.get("group_id"))
+    if not g:
         raise ValueError("You can't upload files to this community any more.")
     original = up["name"]
     ext = original.rsplit(".", 1)[-1].lower()
@@ -299,7 +277,6 @@ def _finish_group(up, body):
 @app.route("/api/gallery/albums", methods=["POST"])
 @login_required
 def api_new_album():
-    """Make an album before a batch upload, so every file can go into it."""
     name = str((request.get_json(silent=True) or {}).get("name") or "").strip()[:60]
     if not name:
         return _err("Give the album a name.")

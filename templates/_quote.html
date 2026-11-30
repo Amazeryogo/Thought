@@ -1,0 +1,9 @@
+{% if q %}
+<a href="{{ url_for('post_view', post_id=q._id) }}" class="quote-card d-block text-decoration-none text-body border rounded-4 p-3 mb-3">
+  <div class="small text-body-secondary mb-1"><span class="material-symbols-outlined fs-6 align-middle">format_quote</span> {{ q.username or User.get_by_id(q.user_id).username }}</div>
+  <div class="fw-semibold">{{ q.title }}</div>
+  <div class="small text-body-secondary">{{ q.content|striptags|truncate(180) }}</div>
+</a>
+{% else %}
+<div class="quote-card border rounded-4 p-3 mb-3 small text-body-secondary">The quoted post isn't available.</div>
+{% endif %}

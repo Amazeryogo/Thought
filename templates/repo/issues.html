@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "repo/_header.html" %}
+  {% set noun = 'pull request' if kind == 'pull' else 'issue' %}
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <div class="btn-group btn-group-sm" role="group">
+      <a class="btn {{ 'btn-dark' if state == 'open' else 'btn-outline-dark' }}" href="{{ url_for('issues', username=owner_name, reponame=repo.name, kind='pulls' if kind == 'pull' else None) }}">{{ counts.open }} open</a>
+      <a class="btn {{ 'btn-dark' if state != 'open' else 'btn-outline-dark' }}" href="{{ url_for('issues', username=owner_name, reponame=repo.name, kind='pulls' if kind == 'pull' else None, state='closed') }}">{{ counts.closed }} {{ 'closed or merged' if kind == 'pull' else 'closed' }}</a>
+    </div>
+    <a class="btn btn-sm btn-dark rounded-pill ms-auto d-flex align-items-center" href="{{ url_for('issue_new', username=owner_name, reponame=repo.name, kind=kind) }}">
+      <span class="material-symbols-outlined me-1 fs-6">add</span>New {{ noun }}
+    </a>
+  </div>
+
+  {% if items %}
+  <div class="list-group mb-4">
+    {% for i in items %}
+    <a class="list-group-item list-group-item-action py-3 d-flex gap-3 align-items-start" href="{{ url_for('issue_view', username=owner_name, reponame=repo.name, number=i.number) }}">
+      <span class="material-symbols-outlined issue-{{ i.state }}">{{ {'open': 'radio_button_checked' if kind == 'issue' else 'merge_type', 'closed': 'check_circle' if kind == 'issue' else 'cancel', 'merged': 'merge'}[i.state] }}</span>
+      <div class="min-w-0">
+        <div class="fw-semibold">{{ i.title }}</div>
+        <div class="small text-body-secondary">#{{ i.number }} by {{ User.get_by_id(i.author).username if User.get_by_id(i.author) else 'someone' }} · {{ i.created|format_timestamp }}{% if kind == 'pull' %} · <code>{{ i.source }}</code> → <code>{{ i.target }}</code>{% endif %}{% if i.comments %} · {{ i.comments|length }} comment{{ 's' if i.comments|length != 1 }}{% endif %}</div>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="text-center text-body-secondary py-5">
+    <span class="material-symbols-outlined display-4 d-block mb-2">{{ 'merge_type' if kind == 'pull' else 'radio_button_checked' }}</span>
+    No {{ state if state == 'open' else 'closed' }} {{ noun }}s.
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

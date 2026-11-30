@@ -6,10 +6,6 @@ services:
       - "8080:8080"
     environment:
       - SECRET_KEY
-      - OPENROUTER_API_KEY
-      - QUIZ_API_BASE
-      - QUIZ_API_KEY
-      - QUIZ_MODEL
       - STORAGE_QUOTA_MB
       - GALLERY_MAX_MB
       - FILES_MAX_MB
@@ -26,6 +22,5 @@ services:
       - ./DB:/app/DB
       - ./IMAGES:/app/IMAGES
       - ./repos:/app/repos
-      - ./QUIZ:/app/QUIZ
       - ./FILES:/app/FILES
     restart: unless-stopped

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  <h1 class="h2 mb-4">{{ 'Edit note' if note._id else 'New note' }}</h1>
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-3">
+      <label class="form-label" for="title">Title</label>
+      <input class="form-control" id="title" name="title" value="{{ note.title }}" maxlength="120" required autofocus>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="body">Note</label>
+      <textarea class="form-control font-monospace" id="body" name="body" rows="16" maxlength="50000">{{ note.body }}</textarea>
+      <div class="form-text">Markdown works. Link another note with <code>[[Its title]]</code>; a link to a note that doesn't exist yet lets you create it.</div>
+    </div>
+    <div class="d-flex gap-2">
+      <button class="btn btn-dark rounded-pill px-4">Save</button>
+      <a href="{{ url_for('journal_note', note_id=note._id) if note._id else url_for('journal') }}" class="btn btn-outline-dark rounded-pill px-4">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

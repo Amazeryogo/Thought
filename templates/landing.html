@@ -71,13 +71,12 @@
                         ],
                         'build': [
                             ('source', 'Git hosting', 'Every account can host Git repositories: clone, push, browse branches and commits, and edit files in the browser.'),
-                            ('quiz', 'Study', 'Upload PDFs, generate multiple-choice quizzes from them with AI, and track your accuracy by topic.'),
                             ('download', 'Your data', 'Export everything you have posted (once every 30 days).'),
                         ],
                     } %}
                     {% for key in ['share', 'connect', 'build'] %}
                     <div class="tab-pane fade {{ 'show active' if loop.first }}" id="{{ key }}" role="tabpanel">
-                        {% for icon, name, text in tabs[key] if icon != 'quiz' or quiz_enabled %}
+                        {% for icon, name, text in tabs[key] %}
                         <div class="set-row" style="animation-delay: {{ loop.index0 * 80 }}ms">
                             <div class="feature-icon"><span class="material-symbols-outlined">{{ icon }}</span></div>
                             <div class="grow">

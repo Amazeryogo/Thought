@@ -20,7 +20,7 @@
                 <div class="small text-body-secondary mb-1">
                     Version {{ versions|length - loop.index + 1 }} · replaced {{ v.timestamp.strftime('%b %d, %Y %H:%M') if v.timestamp.strftime is defined else v.timestamp }}
                 </div>
-                <div class="fw-semibold">{{ v.title }}</div>
+                <div class="fw-semibold">{{ v.title }}{% if v.confidence is not none and v.confidence is defined %} <span class="badge text-bg-light border fw-normal">{{ v.confidence }}% sure</span>{% endif %}</div>
                 <div style="white-space: pre-wrap;">{{ v.content }}</div>
                 {% if v.images %}
                 <div class="d-flex flex-wrap gap-2 mt-2">
@@ -43,7 +43,10 @@
                 <div class="mb-3">
                     {{ form.content(class="form-control", rows="3", placeholder="Write your comment...") }}
                 </div>
-                {{ form.submit(class="btn btn-dark rounded-pill mt-2 px-4") }}
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    {{ form.kind(class="form-select form-select-sm w-auto", aria_label="What kind of reply") }}
+                    {{ form.submit(class="btn btn-dark rounded-pill px-4") }}
+                </div>
             </form>
         </div>
     </div>
@@ -51,7 +54,12 @@
     <!-- Comments Section -->
     {% if comments %}
     <div class="card my-4">
-        <h5 class="card-header py-3">Comments ({{ comments|length }})</h5>
+        <div class="card-header py-3 d-flex flex-wrap align-items-center gap-2">
+            <h5 class="mb-0 me-auto">Comments ({{ comments|length }})</h5>
+            {% set tally = namespace(d={}) %}
+            {% for c in comments %}{% for r in [c] + (c.replies or []) %}{% if r.kind != 'comment' %}{% set _ = tally.d.update({r.kind: tally.d.get(r.kind, 0) + 1}) %}{% endif %}{% endfor %}{% endfor %}
+            {% for k, n in tally.d|dictsort %}<span class="badge rounded-pill text-bg-light border fw-normal kind-{{ k }}"><span class="material-symbols-outlined fs-6 align-middle">{{ reply_kinds[k][1] }}</span> {{ n }} {{ reply_kinds[k][0]|lower }}</span>{% endfor %}
+        </div>
         <div class="card-body">
 
             {% for comment in comments %}
@@ -59,7 +67,7 @@
                 <img class="avatar" src="{{ User.avatar(comment.username) }}" alt="User Avatar" style="width:50px; height:50px;">
                 <div class="flex-grow-1 min-w-0">
                     <h5 class="mt-0 h6 fw-bold">
-                        {{ comment.username }}
+                        {{ comment.username }}{% if comment.kind != 'comment' %} <span class="badge rounded-pill text-bg-light border fw-normal kind-{{ comment.kind }}">{{ reply_kinds[comment.kind][0] }}</span>{% endif %}
                         <small class="text-body-secondary fw-normal ms-1">{{ comment.timestamp.strftime('%Y-%m-%d %H:%M') }}</small>
 
                         {% if current_user._id == comment.user_id %}
@@ -69,14 +77,17 @@
                         {% endif %}
                     </h5>
 
-                    <p>{{ comment.content | safe }}</p>
+                    <div class="comment-body">{{ comment.content | markdown }}</div>
 
                     <!-- Reply Form -->
-                    <form method="POST" action="{{ url_for('reply_to_comment', comment_id=comment._id) }}" class="mt-2">
+                    <form method="POST" action="{{ url_for('reply_comment', comment_id=comment._id) }}" class="mt-2">
                         <div class="mb-3">
                             <textarea name="reply_content" class="form-control" rows="2" placeholder="Write a reply..." required></textarea>
                         </div>
-                        <button class="btn btn-sm btn-outline-dark rounded-pill px-3">Reply</button>
+                        <div class="d-flex gap-2">
+                            <select name="kind" class="form-select form-select-sm w-auto" aria-label="What kind of reply">{% for k, v in reply_kinds.items() %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select>
+                            <button class="btn btn-sm btn-outline-dark rounded-pill px-3">Reply</button>
+                        </div>
                     </form>
 
                     <!-- Replies -->
@@ -87,7 +98,7 @@
                             <img class="avatar" src="{{ User.avatar(reply.username) }}" alt="User Avatar" style="width:40px; height:40px;">
                             <div class="flex-grow-1 min-w-0">
                                 <h6 class="mt-0 fw-bold">
-                                    {{ reply.username }}
+                                    {{ reply.username }}{% if reply.kind != 'comment' %} <span class="badge rounded-pill text-bg-light border fw-normal kind-{{ reply.kind }}">{{ reply_kinds[reply.kind][0] }}</span>{% endif %}
                                     <small class="text-body-secondary fw-normal ms-1">{{ reply.timestamp.strftime('%Y-%m-%d %H:%M') }}</small>
 
                                     {% if current_user._id == reply.user_id %}
@@ -96,7 +107,7 @@
                                     </form>
                                     {% endif %}
                                 </h6>
-                                <p>{{ reply.content | safe }}</p>
+                                <div class="comment-body">{{ reply.content | markdown }}</div>
                             </div>
                         </div>
                         {% endfor %}
@@ -107,6 +118,21 @@
             {% if not loop.last %}<hr>{% endif %}
             {% endfor %}
 
+        </div>
+    </div>
+    {% endif %}
+
+    {% set rel = related_posts(post) %}
+    {% if rel %}
+    <div class="card my-4" id="related">
+        <h5 class="card-header py-3">Related thoughts</h5>
+        <div class="list-group list-group-flush">
+            {% for r in rel %}
+            <a href="{{ url_for('post_view', post_id=r._id) }}" class="list-group-item list-group-item-action py-3">
+                <div class="fw-semibold">{{ r.title }}</div>
+                <div class="small text-body-secondary">{{ r.content|striptags|truncate(140) }}</div>
+            </a>
+            {% endfor %}
         </div>
     </div>
     {% endif %}

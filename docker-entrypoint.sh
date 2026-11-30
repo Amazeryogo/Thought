@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-mkdir -p DB "$IMAGES_PATH" "$REPOS_PATH" "$QUIZ_PATH" "$FILES_PATH"
+mkdir -p DB "$IMAGES_PATH" "$REPOS_PATH" "$FILES_PATH"
 
 # thought/core.py reads the Flask secret from secretkey.txt. Use $SECRET_KEY if given,
 # otherwise generate one once and keep it in the DB volume so logins survive restarts.
@@ -14,7 +14,7 @@ else
     cp DB/.secretkey secretkey.txt
 fi
 
-python3 -m thought.database_server &
+thoughtdb &
 
 # Wait for DB to be ready
 echo "Waiting for database server to start..."
@@ -23,5 +23,5 @@ for i in {1..10}; do
     sleep 1
 done
 
-# Threads keep the site responsive while several big uploads are streaming in
-exec gunicorn -w 4 --threads 8 -b 0.0.0.0:"$PORT" --timeout 600 app:app
+# Threads keep the site responsive while big uploads stream in. On a Pi Zero use WORKERS=1, THREADS=4.
+exec gunicorn -w "${WORKERS:-2}" --threads "${THREADS:-8}" -b 0.0.0.0:"$PORT" --timeout 600 app:app

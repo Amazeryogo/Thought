@@ -39,6 +39,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 text.innerText = msg.message;
                 bubble.appendChild(text);
             }
+        } else if (msg.post) {
+            const card = document.createElement("a");
+            card.className = "story-ref d-block small";
+            card.href = `/post/${encodeURIComponent(msg.post.post_id)}`;
+            const by = document.createElement("div");
+            by.className = "opacity-75";
+            by.innerText = `${msg.post.author}'s post`;
+            const title = document.createElement("div");
+            title.className = "fw-semibold";
+            title.innerText = msg.post.title || "Untitled";
+            card.append(by, title);
+            bubble.appendChild(card);
         } else {
             bubble.innerText = msg.message;
         }

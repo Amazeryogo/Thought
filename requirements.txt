@@ -1,13 +1,2 @@
-Flask
-Werkzeug
-Flask_WTF
-WTForms
-flask_login
-flask_bootstrap
-gunicorn
-markdown
-pyjwt
-Flask-Mail
-email-validator
-openai
-pypdf
+Flask>=3.0
+gunicorn>=22.0

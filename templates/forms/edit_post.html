@@ -21,11 +21,17 @@
                         {% import "_forms.html" as wtf %}
                         {{ wtf.render_field(form.title) }}
                         {{ wtf.render_field(form.content) }}
+                        {% if quote %}
+                        <input type="hidden" name="quote" value="{{ quote._id }}">
+                        <div class="form-label">Quoting</div>
+                        {% with q = quote %}{% include "_quote.html" %}{% endwith %}
+                        {% endif %}
 
                         <div class="row">
-                            <div class="col-md-4">{{ wtf.render_field(form.visibility) }}</div>
-                            <div class="col-md-4">{{ wtf.render_field(form.post_to) }}</div>
-                            <div class="col-md-4 pt-md-4 mt-md-2">{{ wtf.render_field(form.is_draft) }}</div>
+                            <div class="col-md-6">{{ wtf.render_field(form.visibility) }}</div>
+                            <div class="col-md-6">{{ wtf.render_field(form.post_to) }}</div>
+                            <div class="col-md-6">{{ wtf.render_field(form.confidence) }}</div>
+                            <div class="col-md-6 pt-md-4 mt-md-2">{{ wtf.render_field(form.is_draft) }}</div>
                         </div>
 
                         <div class="p-3 mb-3 bg-body-tertiary rounded-4">

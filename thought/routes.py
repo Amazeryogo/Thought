@@ -6,15 +6,17 @@ import re
 import time
 import subprocess
 import shutil
-import markdown
 import json
 from datetime import datetime as dt, timedelta
-from flask_mail import Message as FlaskMessage
-from thought.core import app, db, mail, ASCENDING, DESCENDING
+from thought.core import app, db, DESCENDING
+from thought.access import can_see_post, visible
+from thought.ideas import quoted, KINDS
+from thought import mailer, md
+from markupsafe import Markup
+import html
 from thought.profanity import filter_profanity
 from flask import request, jsonify
 from hashlib import md5
-from functools import wraps
 import hmac
 import threading
 import urllib.request
@@ -33,49 +35,46 @@ def format_timestamp(ts):
         return ts.strftime('%b %d, %Y - %H:%M')
     return str(ts)
 
-@app.template_filter('render_post_content')
-def render_post_content(post):
+@app.template_filter('post_html')
+def post_html(post):
     content = ""
     media_files = []
     if isinstance(post, dict):
         content = post.get('content', '')
         media_files = post.get('images', [])
-    else: # assuming it's a Post object
+    else:
         content = post.content
         media_files = post.images
 
-    if media_files:
-        i = 0
-        for media_url in media_files:
-            placeholder = f"[image{i+1}]"
-            if media_url.lower().endswith(('.mp4', '.webm')):
-                media_tag = f'<video src="{media_url}" class="img-fluid rounded mb-2" controls></video>'
-            else:
-                media_tag = f'<img src="{media_url}" class="img-fluid rounded mb-2" alt="">'
+    content = str(md.render_stored(content))
+    for i, media_url in enumerate(media_files or []):
+        url = html.escape(media_url)
+        if media_url.lower().endswith(('.mp4', '.webm', '.mov', '.m4v')):
+            media_tag = f'<video src="{url}" class="img-fluid rounded mb-2" controls></video>'
+        else:
+            media_tag = f'<img src="{url}" class="img-fluid rounded mb-2" alt="">'
+        placeholder = f"[image{i+1}]"
+        if placeholder in content:
+            content = content.replace(placeholder, media_tag)
+        else:
+            content += "\n" + media_tag
 
-            if placeholder in content:
-                content = content.replace(placeholder, media_tag)
-            else:
-                # If placeholder not in content, append image to the end
-                content += "\n\n" + media_tag
-            i += 1
+    return Markup(re.sub(r'\[image\d+\]', '', content))
 
-    # Remove any remaining placeholders that don't have a corresponding image
-    content = re.sub(r'\[image\d+\]', '', content)
 
-    return markdown.markdown(content)
+@app.template_filter('markdown')
+def markdown_filter(text):
+    return md.render_stored(text)
 
 @login.user_loader
 def load_user(user_id):
     return User.get_by_id(user_id)
 
 
-
 _landing_stats = {"at": 0, "data": None}
 
 @app.route('/')
 def landing():
-    # Public front page: what Thought is, with a few live counts (cached so visitors don't scan the DB each time)
     if time.time() - _landing_stats["at"] > 60:
         _landing_stats["data"] = {
             "users": len(list(db.userdb.find({}))),
@@ -90,27 +89,18 @@ def landing():
 @app.route('/home', methods=['GET', 'POST'])
 @login_required
 def home():
-    # Follow Feed: Show posts from people you follow + your own posts (excluding drafts)
     following = current_user.get_following()
     blocked = current_user.json().get('blocked_users', [])
     feed_users = [f for f in following if f not in blocked] + [current_user._id]
 
-    posts = db.postdb.find({"user_id": {"$in": feed_users}, "is_draft": {"$ne": True}, "group_id": None}).sort("timestamp", DESCENDING).limit(20)
+    posts = db.postdb.find({"user_id": {"$in": feed_users}, "is_draft": {"$ne": True}, "group_id": None}).sort("timestamp", DESCENDING).limit(60)
 
-    # If feed is too small, supplement with global posts
-    p_list = list(posts)
-    if len(p_list) < 5:
-        global_posts = db.postdb.find({"user_id": {"$nin": feed_users}, "is_draft": {"$ne": True}, "group_id": None}).sort("timestamp", DESCENDING).limit(10)
-        p_list.extend(list(global_posts))
-        # Re-sort combined list
-        p_list.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
+    p2 = visible(posts, limit=20)
+    if len(p2) < 5:
+        global_posts = db.postdb.find({"user_id": {"$nin": feed_users}, "is_draft": {"$ne": True}, "group_id": None}).sort("timestamp", DESCENDING).limit(40)
+        p2.extend(visible(global_posts, limit=10))
+        p2.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
 
-    p2 = []
-    for i in p_list:
-        i['content'] = markdown.markdown(i['content'])
-        p2.append(i)
-
-    # Newest videos from the same people, for the gallery column
     feed_videos = []
     for uid in feed_users:
         if can_see_gallery(uid):
@@ -124,15 +114,14 @@ def home():
 @app.route('/explore')
 @login_required
 def explore():
-    # Global feed (excluding drafts, blocked users, and community posts)
     blocked = current_user.json().get('blocked_users', [])
     posts = db.postdb.find({
         "is_draft": {"$ne": True},
         "user_id": {"$nin": blocked},
         "group_id": None
-    }).sort("timestamp", DESCENDING).limit(20)
+    }).sort("timestamp", DESCENDING).limit(80)
+    posts = visible(posts, limit=20)
 
-    # Simple decay: score = count / (hours_since_last_post + 1)^1.5
     all_hashtags = db.hashtagsdb.find()
     hashtag_scores = []
     now = dt.now()
@@ -146,64 +135,36 @@ def explore():
     hashtag_scores.sort(key=lambda x: x[1], reverse=True)
     trending = [x[0] for x in hashtag_scores[:10]]
 
-    # Suggested Users: People you don't follow but your follows follow
     following = current_user.get_following()
     suggested = []
     if following:
-        # This is expensive O(N^2) for my simple DB, but okay for moderate size
         potential = []
         for f_id in following:
             f_user = User.get_by_id(f_id)
             if f_user:
                 potential.extend(f_user.get_following())
 
-        # Filter: not you, not already following
         potential = [p for p in potential if p != current_user._id and p not in following]
-        # Count frequency
         from collections import Counter
         counts = Counter(potential).most_common(5)
         suggested = [User.get_by_id(u_id) for u_id, c in counts if User.get_by_id(u_id)]
 
     p2 = []
     for i in posts:
-        i['content'] = markdown.markdown(i['content'])
         p2.append(i)
     return render_template('explore.html', posts=p2, trending=trending, suggested=suggested)
-
-@app.route('/search')
-@login_required
-def search():
-    q = request.args.get('q', '')
-    if not q:
-        return render_template('search.html')
-
-    # Search users, posts, hashtags
-    users = db.userdb.find({"username": {"$regex": q}})
-    posts = db.postdb.find({"$or": [{"title": {"$regex": q}}, {"content": {"$regex": q}}]}).sort("timestamp", DESCENDING)
-    hashtags = db.hashtagsdb.find({"name": {"$regex": q}})
-
-    p2 = []
-    for i in posts:
-        i['content'] = markdown.markdown(i['content'])
-        p2.append(i)
-
-    return render_template('search.html', users=users, posts=p2, hashtags=hashtags, q=q)
 
 @app.route('/hashtag/<name>')
 @login_required
 def hashtag_view(name):
-    posts = db.postdb.find({"content": {"$regex": f"#{name}"}}).sort("timestamp", DESCENDING)
-    p2 = []
-    for i in posts:
-        i['content'] = markdown.markdown(i['content'])
-        p2.append(i)
-    return render_template('home.html', posts=p2, title=f"#{name}")
+    posts = db.postdb.find({"content": {"$regex": f"#{re.escape(name)}\\b"}}).sort("timestamp", DESCENDING)
+    return render_template('home.html', posts=visible(posts, limit=50), title=f"#{name}")
 
 @app.route("/poll/vote/<post_id>", methods=['POST'])
 @login_required
 def poll_vote(post_id):
     post = db.postdb.find_one({"_id": post_id})
-    poll = post.get('poll') if post else None
+    poll = post.get('poll') if post and can_see_post(post) else None
     if not poll:
         return jsonify({"success": False, "message": "This post has no poll."}), 404
 
@@ -212,7 +173,6 @@ def poll_vote(post_id):
     if isinstance(option_index, bool) or not isinstance(option_index, int) or not 0 <= option_index < len(options):
         return jsonify({"success": False, "message": "Invalid option."}), 400
 
-    # One vote per person, unless the author allowed multiple choices (then one vote per option)
     if poll.get('multiple'):
         if current_user._id in options[option_index].get('voters', []):
             return jsonify({"success": False, "message": "You already voted for this option."}), 400
@@ -226,7 +186,7 @@ def poll_vote(post_id):
     return jsonify({"success": True})
 @app.route("/follow_request/<action>/<user_id>", methods=["POST"])
 @login_required
-def handle_follow_request(action, user_id):
+def answer_follow(action, user_id):
     if action == "accept":
         db.userdb.update_one({"_id": current_user._id}, {"$pull": {"follow_requests": user_id}, "$addToSet": {"followers": user_id}})
         db.userdb.update_one({"_id": user_id}, {"$addToSet": {"following": current_user._id}})
@@ -254,7 +214,6 @@ def user_status(username):
     if not user:
         return jsonify({"online": False, "last_seen": "Never"}), 404
     if user.last_seen and isinstance(user.last_seen, dt):
-        # Compare current UTC time to last_seen
         is_online = (dt.utcnow() - user.last_seen).total_seconds() < 60
         last_seen_str = user.last_seen.strftime("%I:%M %p - %b %d, %Y")
     else:
@@ -267,7 +226,7 @@ def user_status(username):
 @login_required
 def post_view(post_id):
     post = Post.get_by_id(post_id)
-    if not post or not can_view_group_id(getattr(post, 'group_id', None)):
+    if not post or not can_see_post(post):
         abort(404)
 
     form = CommentForm()
@@ -281,13 +240,12 @@ def post_view(post_id):
             comment = Comment.create(
                 post_id=post_id,
                 user_id=current_user._id,
-                content=content
+                content=content,
+                kind=form.kind.data
             )
             auto_flag('comment', comment._id, current_user._id, form.content.data, url_for('post_view', post_id=post_id))
-            # Notify post owner
             Notification.create(post.user_id, 'comment', current_user._id, post_id=post_id, comment_id=comment._id)
 
-            # Check for mentions
             mentions = re.findall(r'@(\w+)', content)
             for m in set(mentions):
                 target_user = User.get_by_username(m)
@@ -300,10 +258,8 @@ def post_view(post_id):
                 flash('comment reply too large','warning')
             else:
                 flash('message is too small','warning')
-    # Fetch comments for this post
     all_comments = Comment.find_by_post_id(post_id)
 
-    # Separate top-level comments and replies
     comments_by_id = {c._id: c for c in all_comments}
     top_comments = []
     for comment in all_comments:
@@ -314,7 +270,6 @@ def post_view(post_id):
                     parent.replies = []
                 parent.replies.append(comment)
             else:
-                # If the parent doesn't exist (e.g., deleted), treat it as top-level
                 top_comments.append(comment)
         else:
             top_comments.append(comment)
@@ -329,7 +284,7 @@ def post_view(post_id):
 
 @app.route("/comment/reply/<comment_id>", methods=["POST"])
 @login_required
-def reply_to_comment(comment_id):
+def reply_comment(comment_id):
     parent_comment = Comment.get_by_id(comment_id)
     if not parent_comment:
         flash("Comment not found.", "danger")
@@ -347,13 +302,12 @@ def reply_to_comment(comment_id):
                 post_id=parent_comment.post_id,
                 user_id=current_user._id,
                 content=content,
-                parent_comment_id=comment_id
+                parent_comment_id=comment_id,
+                kind=request.form.get("kind") if request.form.get("kind") in KINDS else "comment"
             )
             auto_flag('comment', comment._id, current_user._id, original, url_for('post_view', post_id=parent_comment.post_id))
-            # Notify parent comment owner
             Notification.create(parent_comment.user_id, 'comment', current_user._id, post_id=parent_comment.post_id, comment_id=comment._id)
 
-            # Check for mentions
             mentions = re.findall(r'@(\w+)', content)
             for m in set(mentions):
                 target_user = User.get_by_username(m)
@@ -395,7 +349,6 @@ def gallery_dir(user_id):
 
 
 def gallery_media(user_id):
-    """A user's gallery uploads, newest first, split into (videos, images)."""
     folder = gallery_dir(user_id)
     try:
         names = [n for n in os.listdir(folder) if allowed_file(n)]
@@ -409,7 +362,6 @@ def gallery_media(user_id):
 
 
 def can_see_gallery(owner_id, viewer_id=None):
-    # Same rules as the profile: blocked either way hides it, private accounts need a follow
     viewer_id = viewer_id or current_user._id
     if owner_id == viewer_id:
         return True
@@ -427,7 +379,7 @@ def allowed_file(filename):
 
 @app.route("/upload", methods=["GET", "POST"])
 @login_required
-def upload_content():
+def upload_media():
     if request.method == "POST":
         if "media[]" not in request.files:
             flash("No files found", "danger")
@@ -444,7 +396,6 @@ def upload_content():
             return redirect(request.url)
         for file in files:
             if file and allowed_file(file.filename):
-                # Prefix so two uploads called video.mp4 don't overwrite each other
                 filename = f"{uuid.uuid4().hex[:8]}_{secure_filename(file.filename)}"
                 file.save(os.path.join(user_folder, filename))
                 saved_files.append(filename)
@@ -461,7 +412,7 @@ def upload_content():
             flash(f"Nothing uploaded. Allowed types: {', '.join(ALLOWED_EXTENSIONS)}.", "danger")
         return redirect("/me")
 
-    return render_template("forms/upload_content.html", albums=user_albums(current_user._id),
+    return render_template("forms/upload_media.html", albums=user_albums(current_user._id),
                            selected_album=request.args.get("album"),
                            used=uploads.filestore.storage_used(current_user._id), quota=uploads.STORAGE_QUOTA_BYTES,
                            max_file=uploads.GALLERY_MAX_BYTES)
@@ -472,7 +423,6 @@ def upload_content():
 def render_image(userid,imageuid):
     if not can_see_gallery(userid):
         abort(404)
-    # send_from_directory answers Range requests, which video seeking needs
     return send_from_directory(gallery_dir(secure_filename(userid)), imageuid, conditional=True)
 
 @app.route("/delete_image/<image_name>", methods=["POST"])
@@ -491,7 +441,7 @@ def delete_image(image_name):
 
 @app.route("/api/upload/message_image", methods=["POST"])
 @login_required
-def upload_message_image():
+def upload_dm_image():
     if 'image' not in request.files:
         return jsonify({"success": False, "error": "No image provided"}), 400
 
@@ -514,7 +464,7 @@ def upload_message_image():
 
 @app.route("/image/messages/<userid>/<imageuid>", methods=["GET"])
 @login_required
-def render_message_image(userid, imageuid):
+def dm_image(userid, imageuid):
     return send_from_directory(os.path.join(IMAGED,'users',userid, "messages"), imageuid)
 
 
@@ -528,7 +478,6 @@ def user(username):
         if user is None:
             return redirect('/404')
 
-    # Check if blocked
     blocked_by_them = current_user._id in user.json().get('blocked_users', [])
     blocked_by_me = user._id in current_user.json().get('blocked_users', [])
     if blocked_by_them or blocked_by_me:
@@ -538,7 +487,6 @@ def user(username):
     avatar = User.avatar(user.username)
     aboutme = User.get_aboutme(user._id)
 
-    # User Stats
     user_posts = db.postdb.find({"user_id": user._id})
     total_likes = sum(p.get('likes', 0) for p in user_posts)
     stats = {
@@ -547,10 +495,8 @@ def user(username):
         "member_since": user.json().get('timestamp', 'Unknown')
     }
 
-    # Post visibility logic
     query = {"user_id": user._id}
     if user._id == current_user._id:
-        # User viewing their own profile sees everything
         pass
     else:
         query["is_draft"] = {"$ne": True}
@@ -559,17 +505,15 @@ def user(username):
         if user.json().get('is_private') and not is_following:
             return render_template('user.html', user=user, posts=[], avatar=avatar, aboutme=aboutme, private=True)
 
-        # Filter visibility levels
         visible_levels = ['public']
         if is_following:
             visible_levels.append('followers')
         query['visibility'] = {"$in": visible_levels}
-        query['group_id'] = None # Don't show community posts on public profile
+        query['group_id'] = None
 
     posts = db.postdb.find(query).sort("timestamp", DESCENDING).limit(10)
     p2 = []
     for post in posts:
-        post['content'] = markdown.markdown(post['content'])
         p2.append(post)
     video, non_video, albums = media_with_albums(user._id)
     return render_template(
@@ -593,9 +537,9 @@ def register():
             username = request.form["username"]
             email = request.form["email"]
             invcode = "idk123"
-            password = generate_password_hash(request.form["password"])  # .decode('utf-8')
+            password = generate_password_hash(request.form["password"])
             find_user = User.get_by_email(email)
-            if is_reserved_username(username) or User.get_by_username(username):
+            if is_reserved(username) or User.get_by_username(username):
                 flash('That username is taken.', 'warning')
             elif not name_is_clean(username):
                 flash("Pick a username without profanity.", 'warning')
@@ -632,23 +576,23 @@ def login():
 
             if user is not None and User.login_valid(username, password):
                 login_user(user)
-                current_user.is_authenticated = True
                 db.userdb.update_one(
                     {"_id": user._id},
                     {"$set": {"last_seen": dt.now()}}
                 )
                 flash(f'You are now logged in as {form.username.data}!', 'success')
-                return redirect(next or url_for('home'))
+                safe_next = next if next and next.startswith('/') and not next.startswith('//') and '\\' not in next else None
+                return redirect(safe_next or url_for('home'))
             else:
-                flash(f'Invalid login!', 'danger')
+                flash('Invalid login!', 'danger')
     return render_template('forms/login.html', title='Login', form=form)
 
 
+def sure(value):
+    return max(0, min(100, value)) if isinstance(value, int) else None
 
 
-
-def post_text_problem(title, content, replacing=0):
-    """Why this post can't be published as written (profanity, or out of text space), or None."""
+def post_problem(title, content, replacing=0):
     _, _, found = screen(f"{title}\n{content}")
     if found:
         words = ", ".join(sorted({w.lower() for w in found}))
@@ -658,12 +602,11 @@ def post_text_problem(title, content, replacing=0):
     return None
 
 
-def _post_image_dir(user_id):
+def _post_dir(user_id):
     return os.path.join(IMAGED, 'users', user_id, "posts")
 
 
-def save_post_images(uploads_list):
-    """Save a post's images. Returns (urls, error); nothing is saved if it would go over storage."""
+def save_images(uploads_list):
     picked = [f for f in uploads_list if f and f.filename]
     for f in picked:
         if not allowed_file(f.filename):
@@ -675,7 +618,7 @@ def save_post_images(uploads_list):
         f.stream.seek(0)
     if incoming and uploads.filestore.storage_used(current_user._id) + incoming > uploads.STORAGE_QUOTA_BYTES:
         return [], "Not enough space left in your storage for these images. Delete some files or media first."
-    folder = _post_image_dir(current_user._id)
+    folder = _post_dir(current_user._id)
     os.makedirs(folder, exist_ok=True)
     urls = []
     for f in picked:
@@ -685,42 +628,41 @@ def save_post_images(uploads_list):
     return urls, None
 
 
-def delete_post_images(user_id, urls):
+def delete_images(user_id, urls):
     for url in urls or []:
         name = secure_filename(url.rsplit("/", 1)[-1])
-        path = os.path.join(_post_image_dir(user_id), name)
+        path = os.path.join(_post_dir(user_id), name)
         if name and os.path.isfile(path):
             os.remove(path)
 
 
 @app.route("/upload/post", methods=['GET', 'POST'])
 @login_required
-def createnewpost():
+def create_post():
     form = PostForm()
-    # Populate communities
-    # Only communities where this user is allowed to post
     group_choices = [('account', 'My Account')]
-    for g in groups_user_can_post_in(current_user._id):
+    for g in postable_groups(current_user._id):
         group_choices.append((g['_id'], f"Community: {g['name']}"))
     form.post_to.choices = group_choices
     if request.method == 'GET' and request.args.get('group') in dict(group_choices):
         form.post_to.data = request.args['group']
 
     p = 0
+    quote = quoted(request.values.get("quote"))
     if form.validate_on_submit():
         title = form.title.data
         content = form.content.data
         user_id = current_user._id
-        timestamp = dt.now().strftime('%H:%M:%S %Y-%m-%d')
+        timestamp = dt.now().strftime('%Y-%m-%d %H:%M:%S')
 
-        problem = post_text_problem(title, content)
+        problem = post_problem(title, content)
         if problem:
             flash(problem, "warning")
-            return render_template('forms/edit_post.html', form=form, p=p)
-        image_urls, problem = save_post_images(request.files.getlist("images"))
+            return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
+        image_urls, problem = save_images(request.files.getlist("images"))
         if problem:
             flash(problem, "warning")
-            return render_template('forms/edit_post.html', form=form, p=p)
+            return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
         original = f"{title}\n{content}"
         content = filter_profanity(content)
         title = filter_profanity(title)
@@ -731,20 +673,19 @@ def createnewpost():
             post_to = form.post_to.data
             if post_to != 'account' and post_to not in dict(group_choices):
                 flash("You can't post in that community.", "danger")
-                return render_template('forms/edit_post.html', form=form, p=p)
+                return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
             poll_data = None
             if form.is_poll.data and form.poll_options.data:
-                # If posting to group, must be owner or mod
                 if post_to != 'account':
                     group = Group.get_by_id(post_to)
                     if group.owner_id != current_user._id and current_user._id not in group.mods:
                         flash("Only moderators can create polls in this community.", "danger")
-                        return render_template('forms/edit_post.html', form=form, p=p)
+                        return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
 
                 options = [o.strip() for o in form.poll_options.data.split(',') if o.strip()]
                 if len(options) < 2:
                     flash("A poll needs at least two options.", "danger")
-                    return render_template('forms/edit_post.html', form=form, p=p)
+                    return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
                 poll_data = {"options": [{"text": o, "voters": []} for o in options],
                              "multiple": bool(form.poll_multiple.data)}
 
@@ -757,26 +698,26 @@ def createnewpost():
                 "visibility": visibility,
                 "poll": poll_data,
                 "is_draft": is_draft,
-                "group_id": post_to if post_to != 'account' else None
+                "group_id": post_to if post_to != 'account' else None,
+                "confidence": sure(form.confidence.data),
+                "quote_of": quote["_id"] if quote else None
             }
             try:
                 res = db.postdb.insert_one(new_post_data)
                 if not res:
                     flash("Failed to save post. Please try again.", "danger")
-                    return render_template('forms/edit_post.html', form=form, p=p)
+                    return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
                 new_post = Post(**res)
                 text_written(current_user._id, title, content)
                 auto_flag('post', new_post._id, current_user._id, original, url_for('post_view', post_id=new_post._id))
             except Exception as e:
                 flash(f"Database error: {e}", "danger")
-                return render_template('forms/edit_post.html', form=form, p=p)
+                return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
 
-            # Parse hashtags
             hashtags = re.findall(r'#(\w+)', content)
             for h in set(hashtags):
                 db.hashtagsdb.update_one({"name": h.lower()}, {"$addToSet": {"posts": new_post._id}, "$inc": {"count": 1}}, upsert=True)
 
-            # Check for mentions
             mentions = re.findall(r'@(\w+)', content)
             for m in set(mentions):
                 target_user = User.get_by_username(m)
@@ -787,14 +728,13 @@ def createnewpost():
     elif request.method == 'POST':
         print(form.errors)
         flash(f"Form validation errors: {form.errors}", "danger")
-    return render_template('forms/edit_post.html', form=form, p=p)
+    return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
 
 
 @app.route("/image/posts/<userid>/<imageuid>", methods=["GET"])
 @login_required
-def render_post_image(userid, imageuid):
+def post_image(userid, imageuid):
     return send_from_directory(os.path.join(IMAGED, 'users', userid, "posts"), imageuid)
-
 
 
 @app.route("/deletepost", methods=['POST'])
@@ -804,9 +744,9 @@ def deletepost():
     post = db.postdb.find_one({"_id": post_id, "user_id": current_user._id})
     if post:
         db.postdb.delete_one({"_id": post_id})
-        delete_post_images(current_user._id, post.get("images"))
+        delete_images(current_user._id, post.get("images"))
         for old in post.get("edit_history") or []:
-            delete_post_images(current_user._id, [u for u in old.get("images") or [] if u not in (post.get("images") or [])])
+            delete_images(current_user._id, [u for u in old.get("images") or [] if u not in (post.get("images") or [])])
         text_freed(current_user._id)
         flash("Post deleted.", "success")
     return redirect('/me')
@@ -819,10 +759,12 @@ def like():
     if not post_id:
         return jsonify({"success": False, "message": "Missing post ID"}), 400
 
+    target = db.postdb.find_one({"_id": post_id})
+    if not target or not can_see_post(target):
+        return jsonify({"success": False, "message": "Post not found"}), 404
     Post.liked(_id=post_id, userx=current_user._id)
     post = db.postdb.find_one({"_id": post_id})
 
-    # Notify post owner if it was a like (not a removal)
     if current_user._id in post.get('liked_by', []):
         Notification.create(post['user_id'], 'like', current_user._id, post_id=post_id)
     return jsonify({
@@ -836,20 +778,18 @@ def like():
 @login_required
 def repost(post_id):
     original_post = Post.get_by_id(post_id)
-    if not original_post:
+    if not original_post or not can_see_post(original_post) or original_post.visibility != "public" or original_post.group_id:
         abort(404)
 
-    # Create a new post that references the original
     new_post = Post(
         title=f"Repost: {original_post.title}",
         content=f"Reposted from @{original_post.username}\n\n{original_post.content}",
-        timestamp=dt.now().strftime('%H:%M:%S %Y-%m-%d'),
+        timestamp=dt.now().strftime('%Y-%m-%d %H:%M:%S'),
         user_id=current_user._id,
         images=original_post.images
     )
     new_post.save_to_db()
 
-    # Notify original owner
     Notification.create(original_post.user_id, 'repost', current_user._id, post_id=new_post._id)
 
     flash("Post reposted!", "success")
@@ -858,7 +798,6 @@ def repost(post_id):
 @app.route("/bookmark/<post_id>", methods=['POST'])
 @login_required
 def bookmark(post_id):
-    # We store bookmarks in the user document
     user_data = db.userdb.find_one({"_id": current_user._id})
     is_bookmarked = post_id in user_data.get('bookmarks', [])
     if is_bookmarked:
@@ -875,12 +814,7 @@ def bookmark(post_id):
 def bookmarks():
     user_data = db.userdb.find_one({"_id": current_user._id})
     bookmark_ids = user_data.get('bookmarks', [])
-    posts = db.postdb.find({"_id": {"$in": bookmark_ids}}).sort("timestamp", DESCENDING)
-
-    p2 = []
-    for i in posts:
-        i['content'] = markdown.markdown(i['content'])
-        p2.append(i)
+    p2 = visible(db.postdb.find({"_id": {"$in": bookmark_ids}}).sort("timestamp", DESCENDING))
     return render_template('home.html', posts=p2, title="My Bookmarks")
 
 @app.route("/block/<username>", methods=["POST"])
@@ -893,7 +827,6 @@ def block_user(username):
         return jsonify({"success": False, "message": "The moderation team can't be blocked."}), 400
 
     db.userdb.update_one({"_id": current_user._id}, {"$addToSet": {"blocked_users": v}})
-    # Also unfollow
     db.userdb.update_one({"_id": current_user._id}, {"$pull": {"following": v}})
     db.userdb.update_one({"_id": v}, {"$pull": {"followers": current_user._id}})
 
@@ -902,8 +835,10 @@ def block_user(username):
 @app.route("/react/<post_id>", methods=['POST'])
 @login_required
 def post_react(post_id):
-    reaction_type = request.json.get('type')
-    # Use existing reactions logic in db or create new
+    reaction_type = str((request.get_json(silent=True) or {}).get('type') or '')
+    post = db.postdb.find_one({"_id": post_id})
+    if not re.fullmatch(r"[a-z_]{1,20}", reaction_type) or not post or not can_see_post(post):
+        return jsonify({"success": False}), 400
     db.postdb.update_one(
         {"_id": post_id},
         {"$addToSet": {f"reactions.{reaction_type}": current_user._id}}
@@ -916,7 +851,7 @@ def post_react(post_id):
 def report_content(type, id):
     reason = request.json.get('reason', 'No reason provided')
     db.reportsdb.insert_one({
-        "type": type, # 'post', 'comment', 'user'
+        "type": type,
         "target_id": id,
         "reporter_id": current_user._id,
         "reason": reason,
@@ -938,6 +873,9 @@ def dislike():
     if not post_id:
         return jsonify({"success": False, "message": "Missing post ID"}), 400
 
+    target = db.postdb.find_one({"_id": post_id})
+    if not target or not can_see_post(target):
+        return jsonify({"success": False, "message": "Post not found"}), 404
     Post.disliked(_id=post_id, userx=current_user._id)
     post = db.postdb.find_one({"_id": post_id})
     return jsonify({
@@ -969,10 +907,9 @@ def settings():
         email = form.email.data.strip()
         is_private = form.is_private.data
         if is_team(current_user):
-            # The team account keeps its name and stays public
             username, is_private = current_user.username, False
             form.username.data = username
-        elif is_reserved_username(username) and username.lower() != current_user.username.lower():
+        elif is_reserved(username) and username.lower() != current_user.username.lower():
             flash('That username is reserved.', 'warning')
             return render_template('forms/settings.html', title='Settings', form=form)
         elif not name_is_clean(username):
@@ -1026,7 +963,6 @@ def settings():
                     user_dir = os.path.join(IMAGED, 'users', current_user._id)
                     os.makedirs(user_dir, exist_ok=True)
                     if ext in VIDEO_EXTENSIONS:
-                        # Videos become a looping animated WebP, so every <img> avatar just works
                         tmp = os.path.join(user_dir, f"pfp-upload-{uuid.uuid4().hex[:8]}.{ext}")
                         size = 0
                         with open(tmp, "wb") as out:
@@ -1038,7 +974,7 @@ def settings():
                         try:
                             if size > AVATAR_VIDEO_MAX_BYTES:
                                 flash(f"Avatar videos can be up to {AVATAR_VIDEO_MAX_BYTES // (1024 * 1024)} MB.", "warning")
-                            elif video_to_avatar(tmp, os.path.join(user_dir, "pfp-new.webp")):
+                            elif video_avatar(tmp, os.path.join(user_dir, "pfp-new.webp")):
                                 _remove_avatars(user_dir)
                                 os.replace(os.path.join(user_dir, "pfp-new.webp"), os.path.join(user_dir, "pfp.webp"))
                                 flash("Profile video updated.", "success")
@@ -1061,8 +997,6 @@ def settings():
     return render_template('forms/settings.html', title='Settings', form=form,
                            storage_used=uploads.filestore.storage_used(current_user._id),
                            storage_quota=uploads.STORAGE_QUOTA_BYTES)
-
-
 
 
 @app.errorhandler(404)
@@ -1089,11 +1023,11 @@ def logout():
     return redirect(url_for('landing'))
 
 
-RESET_REQUESTS, RESET_WINDOW = 5, 900  # reset emails per IP address per 15 minutes
+RESET_REQUESTS, RESET_WINDOW = 5, 900
 
 
 @app.route('/request_reset_password', methods=['GET', 'POST'])
-def request_reset_password():
+def forgot_password():
     if current_user.is_authenticated:
         return redirect(url_for('settings'))
     form = RequestResetForm()
@@ -1102,13 +1036,12 @@ def request_reset_password():
         db.ratelimits.delete_many({"key": key, "timestamp": {"$lt": now - RESET_WINDOW}})
         if len(list(db.ratelimits.find({"key": key}))) >= RESET_REQUESTS:
             flash('Too many reset requests. Try again in a few minutes.', 'warning')
-            return render_template('forms/request_reset_password.html', title='Reset Password', form=form)
+            return render_template('forms/forgot_password.html', title='Reset Password', form=form)
         db.ratelimits.insert_one({"key": key, "timestamp": now})
         User.reset_password(form.email.data.strip())
-        # Same answer either way, so this page can't be used to find out who has an account
         flash('If an account uses that email, a reset link is on its way. It expires in 30 minutes.', 'info')
         return redirect(url_for('login'))
-    return render_template('forms/request_reset_password.html', title='Reset Password', form=form)
+    return render_template('forms/forgot_password.html', title='Reset Password', form=form)
 
 
 @app.route("/reset_password/<token>", methods=['GET', 'POST'])
@@ -1116,7 +1049,7 @@ def reset_token(token):
     user = User.verify_reset_token(token)
     if user is None:
         flash('That reset link is invalid, already used or expired. Request a new one.', 'warning')
-        return redirect(url_for('request_reset_password'))
+        return redirect(url_for('forgot_password'))
     form = ResetPasswordForm()
     if form.validate_on_submit():
         if not PASSWORD_MIN <= len(form.password.data) <= PASSWORD_MAX:
@@ -1130,7 +1063,7 @@ def reset_token(token):
 
 @app.route("/messaging/dashboard", methods=['GET', 'POST'])
 @login_required
-def messagingdashboard():
+def inbox():
     conversations = Messages.get_conversations(current_user._id)
     return render_template('messages/mdashboard.html', conversations=conversations, User=User)
 
@@ -1164,7 +1097,7 @@ def message_page(username):
 def get_messages():
     user2 = request.args.get("with")
     before = request.args.get("before")
-    after = request.args.get("after") # Added 'after' for efficient polling
+    after = request.args.get("after")
     if not user2:
         return jsonify([])
 
@@ -1181,16 +1114,14 @@ def get_messages():
     if not after:
         chats.reverse()
 
-    # Automatically mark messages as read when fetched via API
     Messages.mark_as_read(user2, current_user._id)
-    # Update current user's last_seen
     db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.utcnow()}})
 
     return jsonify([Messages(**m).json() for m in chats])
 
 @app.route("/api/messages/send", methods=["POST"])
 @login_required
-def send_message_v2():
+def send_dm():
     data = request.get_json()
     recipient = data.get("recipient")
     content = filter_profanity(data.get("message"))
@@ -1200,7 +1131,6 @@ def send_message_v2():
     if not text_fits(current_user._id, content):
         return jsonify({"success": False, "error": TEXT_FULL}), 413
 
-    # Check blocking
     recipient_user = User.get_by_id(recipient)
     if recipient_user:
         if current_user._id in recipient_user.blocked_users or recipient in current_user.json().get('blocked_users', []):
@@ -1222,12 +1152,10 @@ def save_theme():
     return jsonify({'status': 'error', 'message': 'Invalid theme'}), 400
 
 
-
 @app.route("/api/conversations")
 @login_required
-def get_conversations_api():
+def conversations_api():
     conversations = Messages.get_conversations(current_user._id)
-    # Map to JSON serializable format
     res = []
     for c in conversations:
         res.append({
@@ -1240,7 +1168,7 @@ def get_conversations_api():
 
 @app.route("/api/message/react", methods=["POST"])
 @login_required
-def react_to_message():
+def react_message():
     data = request.get_json()
     message_id = data.get("message_id")
     emoji = data.get("emoji")
@@ -1257,7 +1185,6 @@ def react_to_message():
     if emoji not in reactions:
         reactions[emoji] = []
 
-    # Toggle the user's reaction
     if current_user._id in reactions[emoji]:
         reactions[emoji].remove(current_user._id)
         if not reactions[emoji]:
@@ -1285,8 +1212,7 @@ def _remove_avatars(user_dir):
             os.remove(old_path)
 
 
-def video_to_avatar(src, dst):
-    """Turn a video into a square, silent, looping animated WebP. Returns True on success."""
+def video_avatar(src, dst):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return False
@@ -1301,37 +1227,34 @@ def video_to_avatar(src, dst):
     return result.returncode == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 0
 
 
-def _repair_old_avatar(static_dir):
-    """Older versions saved avatars as pfp.mp4, which <img> can't show: fix them up once."""
+def _fix_avatar(static_dir):
     path = os.path.join(static_dir, "pfp.mp4")
     if not os.path.isfile(path):
         return
     with open(path, "rb") as f:
         head = f.read(8)
-    for magic, ext in _IMAGE_MAGIC:  # really a picture (the default identicon) with the wrong name
+    for magic, ext in _IMAGE_MAGIC:
         if head.startswith(magic):
             os.replace(path, os.path.join(static_dir, f"pfp.{ext}"))
             return
-    if video_to_avatar(path, os.path.join(static_dir, "pfp.webp")):
+    if video_avatar(path, os.path.join(static_dir, "pfp.webp")):
         os.remove(path)
     elif shutil.which("ffmpeg"):
-        os.replace(path, os.path.join(static_dir, "pfp-unreadable.mp4"))  # don't retry on every request
+        os.replace(path, os.path.join(static_dir, "pfp-unreadable.mp4"))
 
 
 @app.route('/avatar/<identifier>')
 def avatar(identifier):
-    # identifier could be ID or username
     user = User.get_by_id(identifier) or User.get_by_username(identifier)
 
     if not user:
-        # Check if the identifier is already an ID and try to find by username
         user = User.get_by_username(identifier)
 
     if not user:
         return send_from_directory('static', 'noavatar.jpeg')
 
     static_dir = os.path.join(IMAGED,'users',user._id)
-    _repair_old_avatar(static_dir)
+    _fix_avatar(static_dir)
     for ext in AVATAR_EXTENSIONS:
         if os.path.isfile(os.path.join(static_dir, f"pfp.{ext}")):
             resp = send_from_directory(static_dir, f"pfp.{ext}")
@@ -1339,7 +1262,6 @@ def avatar(identifier):
             return resp
     email = User.get_email(user.get_id())
     if email:
-        # No picture yet: use a Gravatar identicon (it's a PNG)
         digest = md5(email.lower().encode('utf-8')).hexdigest()
         url = f'https://www.gravatar.com/avatar/{digest}?d=identicon&s=128'
         os.makedirs(static_dir, exist_ok=True)
@@ -1391,11 +1313,9 @@ def toggle_follow(username):
             Notification.create(v, 'follow', current_user._id)
             action = "followed"
 
-    # Get updated count
     updated_user_data = db.userdb.find_one({"_id": v})
     follower_count = len(updated_user_data.get("followers", []))
 
-    # Also get current user's following count
     current_user_data = db.userdb.find_one({"_id": current_user._id})
     following_count = len(current_user_data.get("following", []))
 
@@ -1467,7 +1387,7 @@ def create_repo():
             flash("Repository names can use letters, numbers, '.', '-' and '_' (up to 100 characters) and can't start with '.' or '-'.", "danger")
             return render_template("forms/create_repo.html", form=form)
 
-        existing = Repository.get_by_owner_and_name(current_user._id, name)
+        existing = Repository.get_by_name(current_user._id, name)
         if existing:
             flash("You already have a repository with that name.", "danger")
             return render_template("forms/create_repo.html", form=form)
@@ -1479,7 +1399,6 @@ def create_repo():
         os.makedirs(repo_dir, exist_ok=True)
         try:
             subprocess.run(["git", "init", "--bare", "--initial-branch=main"], cwd=repo_dir, check=True)
-            # Enable git-http-backend
             subprocess.run(["git", "config", "http.receivepack", "true"], cwd=repo_dir, check=True)
 
             new_repo = Repository(name=name, owner=current_user._id, description=filter_profanity(form.description.data))
@@ -1494,16 +1413,15 @@ def create_repo():
 
 
 def _load_repo(username, reponame, ref=None, path=None):
-    """Look up a repo for a web page; 404s on bad names, refs or paths."""
     owner_id = get_idd(username) if username else None
-    repo = Repository.get_by_owner_and_name(owner_id, reponame) if owner_id else None
+    repo = Repository.get_by_name(owner_id, reponame) if owner_id else None
     if not repo or (ref is not None and not valid_ref(ref)) or (path and not valid_repo_path(path)):
         abort(404)
     owner_name = get_username(repo.owner)
     return repo, owner_name, os.path.join(os.path.abspath(REPOS_PATH), repo.owner, f"{repo.name}.git")
 
 
-def _list_branches(repo_dir):
+def _branches(repo_dir):
     return subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
                           cwd=repo_dir, capture_output=True, text=True).stdout.split()
 
@@ -1515,17 +1433,17 @@ def _list_branches(repo_dir):
 def repo_view(username, reponame, ref=None, path=""):
     repo, owner_name, repo_dir = _load_repo(username, reponame, ref, path)
     if not ref:
-        ref = get_git_default_branch(repo_dir)
+        ref = default_branch(repo_dir)
         if not valid_ref(ref):
             ref = "main"
 
-    branches = _list_branches(repo_dir)
-    ref_exists = git_ref_exists(repo_dir, ref)
-    entries = list_git_tree(repo_dir, ref, path) if ref_exists else []
+    branches = _branches(repo_dir)
+    ref_exists = has_ref(repo_dir, ref)
+    entries = git_tree(repo_dir, ref, path) if ref_exists else []
     if path and ref_exists and not entries:
         abort(404)
 
-    latest_commit = get_latest_commit(repo_dir, ref) if ref_exists else None
+    latest_commit = last_commit(repo_dir, ref) if ref_exists else None
 
     readme_content = None
     if not path and ref_exists:
@@ -1535,9 +1453,7 @@ def repo_view(username, reponame, ref=None, path=""):
                 if blob:
                     try:
                         text = blob.decode('utf-8')
-                        # Escape raw HTML so a README can't inject scripts into the page
-                        readme_content = markdown.markdown(text.replace("&", "&amp;").replace("<", "&lt;"),
-                                                           extensions=["fenced_code", "tables"])
+                        readme_content = md.render(text)
                     except UnicodeDecodeError:
                         pass
                 break
@@ -1564,25 +1480,12 @@ def repo_view(username, reponame, ref=None, path=""):
 @login_required
 def repo_commits(username, reponame, ref):
     repo, owner_name, repo_dir = _load_repo(username, reponame, ref)
-    commits = get_commit_history(repo_dir, ref) if git_ref_exists(repo_dir, ref) else []
+    commits = commit_history(repo_dir, ref) if has_ref(repo_dir, ref) else []
     return render_template("repo/repo_commits.html", repo=repo, owner_name=owner_name,
                            ref=ref, commits=commits, User=User)
 
 
-@app.route("/repo/<username>/<reponame>/commit/<sha>")
-@login_required
-def repo_commit(username, reponame, sha):
-    repo, owner_name, repo_dir = _load_repo(username, reponame)
-    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not git_ref_exists(repo_dir, sha):
-        abort(404)
-    meta = subprocess.run(["git", "show", "-s", "--format=%H%x00%an%x00%at%x00%P%x00%B", sha],
-                          cwd=repo_dir, capture_output=True, text=True).stdout.split("\x00")
-    commit = {"hash": meta[0], "author": meta[1], "date": dt.fromtimestamp(int(meta[2])),
-              "parents": meta[3].split(), "message": meta[4].strip()}
-
-    limit = 400_000  # characters of diff to show
-    diff = subprocess.run(["git", "show", "--format=", "--patch", "--stat", "-M", "--no-color", sha],
-                          cwd=repo_dir, capture_output=True).stdout.decode("utf-8", "replace")
+def parse_diff(diff, limit=400_000):
     truncated = len(diff) > limit
     files, stat = [], []
     current = None
@@ -1598,6 +1501,23 @@ def repo_commit(username, reponame, sha):
             kind = "hunk" if line.startswith("@@") else "add" if line.startswith("+") else \
                 "del" if line.startswith("-") else "meta" if not line.startswith(" ") else "ctx"
             current["lines"].append((kind, line))
+    return files, stat, truncated
+
+
+@app.route("/repo/<username>/<reponame>/commit/<sha>")
+@login_required
+def repo_commit(username, reponame, sha):
+    repo, owner_name, repo_dir = _load_repo(username, reponame)
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not has_ref(repo_dir, sha):
+        abort(404)
+    meta = subprocess.run(["git", "show", "-s", "--format=%H%x00%an%x00%at%x00%P%x00%B", sha],
+                          cwd=repo_dir, capture_output=True, text=True).stdout.split("\x00")
+    commit = {"hash": meta[0], "author": meta[1], "date": dt.fromtimestamp(int(meta[2])),
+              "parents": meta[3].split(), "message": meta[4].strip()}
+
+    diff = subprocess.run(["git", "show", "--format=", "--patch", "--stat", "-M", "--no-color", sha],
+                          cwd=repo_dir, capture_output=True).stdout.decode("utf-8", "replace")
+    files, stat, truncated = parse_diff(diff)
     return render_template("repo/repo_commit.html", repo=repo, owner_name=owner_name, commit=commit,
                            files=files, stat=stat, truncated=truncated, User=User)
 
@@ -1619,7 +1539,7 @@ def repo_branches(username, reponame):
     return render_template("repo/repo_branches.html", repo=repo, owner_name=owner_name, branches=branches)
 
 
-MAX_BLOB_VIEW = 1024 * 1024  # bigger files get a download link instead of being rendered
+MAX_BLOB_VIEW = 1024 * 1024
 
 
 @app.route("/repo/<username>/<reponame>/blob/<ref>/<path:path>")
@@ -1650,7 +1570,7 @@ def repo_raw(username, reponame, ref, path):
         abort(404)
     try:
         blob_content.decode("utf-8")
-        mimetype, attachment = "text/plain", False  # never text/html, so repo files can't run scripts here
+        mimetype, attachment = "text/plain", False
     except UnicodeDecodeError:
         mimetype, attachment = "application/octet-stream", True
     resp = Response(blob_content, mimetype=mimetype)
@@ -1728,17 +1648,16 @@ def notifications():
 
 @app.route("/api/notifications/unread_count")
 @login_required
-def unread_notifications_count():
+def unread_total():
     count = len(db.notificationsdb.find({"user_id": current_user._id, "read": False}))
     return jsonify({"count": count})
 
-EXPORT_DAYS = 30  # one data export per this many days
+EXPORT_DAYS = 30
 
 
 @app.route("/api/user/data", methods=["GET", "POST"])
 @login_required
-def get_user_data():
-    """Email the user a JSON file with their data. Limited to once every 30 days."""
+def export_data():
     if request.method == "GET":
         return redirect(url_for('settings'))
     if not app.config['MAIL_CONFIGURED']:
@@ -1775,20 +1694,11 @@ def get_user_data():
     payload = json.dumps(user_data, default=str, indent=2).encode("utf-8")
     filename = f"thought-data-{current_user.username}-{dt.now():%Y-%m-%d}.json"
 
-    msg = FlaskMessage("Your Thought data", recipients=[current_user.email])
-    msg.body = (f"Hi {current_user.username},\n\nAttached is a copy of your Thought data ({filename}), "
-                "as you asked for in Settings. It's a JSON file you can open in any text editor.\n\n"
-                "If you didn't ask for this, change your password.\n")
-    msg.attach(filename, "application/json", payload)
-    username = current_user.username
-
-    def send(message):
-        with app.app_context():
-            try:
-                mail.send(message)
-            except Exception as e:
-                print(f"[data export] Could not email data to {username}: {e}", flush=True)
-    threading.Thread(target=send, args=(msg,), daemon=True).start()
+    body = (f"Hi {current_user.username},\n\nAttached is a copy of your Thought data ({filename}), "
+            "as you asked for in Settings. It's a JSON file you can open in any text editor.\n\n"
+            "If you didn't ask for this, change your password.\n")
+    mailer.send_in_background(mailer.build(current_user.email, "Your Thought data", body,
+                                           attachments=[(filename, "application/json", payload)]), "data export")
 
     db.userdb.update_one({"_id": me}, {"$set": {"last_data_export": dt.now()}})
     flash(f"Your data is on its way to {current_user.email}.", "success")
@@ -1800,7 +1710,6 @@ REF_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
 
 
 def valid_ref(ref):
-    # Refs come from the URL and are passed to git, so never let one look like an option
     return bool(ref) and len(ref) <= 200 and REF_RE.match(ref) and ".." not in ref \
         and not ref.endswith((".lock", "/", ".")) and "//" not in ref
 
@@ -1811,16 +1720,14 @@ def valid_repo_path(path):
         all(p and p not in (".", "..", ".git") for p in parts) and "\x00" not in path
 
 
-def git_ref_exists(repo_dir, ref):
+def has_ref(repo_dir, ref):
     return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
                           cwd=repo_dir, capture_output=True).returncode == 0
 
 
-def fix_unborn_head(repo_dir):
-    # If HEAD points at a branch that doesn't exist (e.g. "master" when only "main" was pushed),
-    # point it at main, or the first branch there is, so clones check something out
+def fix_head(repo_dir):
     head = subprocess.run(["git", "symbolic-ref", "HEAD"], cwd=repo_dir, capture_output=True, text=True).stdout.strip()
-    if head and git_ref_exists(repo_dir, head):
+    if head and has_ref(repo_dir, head):
         return
     branches = subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/heads/"],
                               cwd=repo_dir, capture_output=True, text=True).stdout.split()
@@ -1830,7 +1737,6 @@ def fix_unborn_head(repo_dir):
 
 
 def commit_file(repo_dir, ref, old_path, new_path, content, message, user):
-    """Commit one file to branch `ref` without a working tree. Works on empty repos too."""
     env = os.environ.copy()
     index_file = os.path.join(repo_dir, f"temp_index_{uuid.uuid4().hex}")
     env.update(GIT_INDEX_FILE=index_file,
@@ -1839,7 +1745,7 @@ def commit_file(repo_dir, ref, old_path, new_path, content, message, user):
     run = lambda args, **kw: subprocess.run(["git"] + args, cwd=repo_dir, env=env, capture_output=True, check=True, **kw)
     try:
         parent = None
-        if git_ref_exists(repo_dir, ref):
+        if has_ref(repo_dir, ref):
             parent = run(["rev-parse", f"{ref}^{{commit}}"]).stdout.decode().strip()
             run(["read-tree", parent])
         blob = run(["hash-object", "-w", "--stdin"], input=content.encode("utf-8")).stdout.decode().strip()
@@ -1849,18 +1755,16 @@ def commit_file(repo_dir, ref, old_path, new_path, content, message, user):
         tree = run(["write-tree"]).stdout.decode().strip()
         args = ["commit-tree", tree, "-m", message] + (["-p", parent] if parent else [])
         commit = run(args).stdout.decode().strip()
-        # Pass the old value so a push landing in between makes this fail instead of being overwritten
         run(["update-ref", f"refs/heads/{ref}", commit, parent or "0" * 40])
-        fix_unborn_head(repo_dir)
+        fix_head(repo_dir)
         return commit
     finally:
         if os.path.exists(index_file):
             os.remove(index_file)
 
 
-def get_git_default_branch(repo_dir):
+def default_branch(repo_dir):
     try:
-        # Check symbolic-ref first
         result = subprocess.run(
             ["git", "symbolic-ref", "--short", "HEAD"],
             cwd=repo_dir,
@@ -1869,13 +1773,11 @@ def get_git_default_branch(repo_dir):
             check=True
         )
         branch = result.stdout.strip()
-        # Verify if branch has any commits
         check = subprocess.run(["git", "rev-parse", "--verify", branch],
                               cwd=repo_dir, capture_output=True)
         if check.returncode == 0:
             return branch
 
-        # If HEAD's branch is unborn, try to find any other branch
         branches = subprocess.run(
             ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
             cwd=repo_dir,
@@ -1886,14 +1788,13 @@ def get_git_default_branch(repo_dir):
         if branches:
             return branches[0]
 
-        return branch # Fallback to unborn branch name
+        return branch
     except subprocess.CalledProcessError:
         return "master"
 
 
-def list_git_tree(repo_dir, ref, path=""):
+def git_tree(repo_dir, ref, path=""):
     try:
-        # Use ref:path syntax
         tree_ref = f"{ref}:{path}" if path else ref
         result = subprocess.run(
             ["git", "ls-tree", "-l", tree_ref],
@@ -1916,7 +1817,6 @@ def list_git_tree(repo_dir, ref, path=""):
                 "name": parts[4]
             }
             entries.append(entry)
-        # Sort: directories first, then files
         entries.sort(key=lambda x: (x["type"] != "tree", x["name"]))
         return entries
     except subprocess.CalledProcessError:
@@ -1936,7 +1836,7 @@ def get_git_blob(repo_dir, ref, path):
         return None
 
 
-def get_latest_commit(repo_dir, ref):
+def last_commit(repo_dir, ref):
     try:
         result = subprocess.run(
             ["git", "log", "-1", "--format=%H%n%an%n%at%n%s", ref],
@@ -1957,10 +1857,8 @@ def get_latest_commit(repo_dir, ref):
         return None
 
 
-def get_commit_history(repo_dir, ref):
+def commit_history(repo_dir, ref):
     try:
-        # Format: hash | author | date | subject | graph
-        # Using %ad with --date=short for date
         result = subprocess.run(
             ["git", "log", "--graph", "-n", "300", "--format=format:%H%x09%an%x09%at%x09%s", ref],
             cwd=repo_dir,
@@ -1973,10 +1871,8 @@ def get_commit_history(repo_dir, ref):
             if not line.strip():
                 continue
 
-            # Find the tab characters used as separators
             parts = line.split('\t')
             if len(parts) >= 4:
-                # The first part contains the graph and the hash
                 graph_and_hash = parts[0]
                 hash_match = re.search(r'([0-9a-f]{40})', graph_and_hash)
                 if hash_match:
@@ -1990,13 +1886,11 @@ def get_commit_history(repo_dir, ref):
                         "message": parts[3]
                     })
                 else:
-                    # Line with just graph characters
                     commits.append({
                         "graph": line,
                         "hash": None
                     })
             else:
-                # Line with just graph characters or malformed
                 commits.append({
                     "graph": line,
                     "hash": None
@@ -2015,16 +1909,12 @@ GIT_SERVICES = ("info/refs", "git-upload-pack", "git-receive-pack", "HEAD")
 
 @app.route("/git/<username>/<reponame>.git/<path:rest>", methods=["GET", "POST"])
 def git_backend(username, reponame, rest):
-    # Smart HTTP only; the dumb protocol's object paths aren't served
     if rest not in GIT_SERVICES:
         abort(404)
     owner_id = get_idd(username)
-    repo = Repository.get_by_owner_and_name(owner_id, reponame) if owner_id else None
+    repo = Repository.get_by_name(owner_id, reponame) if owner_id else None
     if not repo:
         abort(404)
-    owner_name = get_username(repo.owner)
-
-    # Basic auth: Thought username + git token from Settings
     auth = request.authorization
     authenticated_user = None
     if auth and auth.username and auth.password:
@@ -2050,7 +1940,6 @@ def git_backend(username, reponame, rest):
         "CONTENT_TYPE": request.content_type or "",
         "REMOTE_ADDR": request.remote_addr or "",
         "SERVER_PROTOCOL": request.environ.get("SERVER_PROTOCOL", "HTTP/1.1"),
-        # gzip-compressed fetch negotiation and protocol v2 both depend on these
         "HTTP_CONTENT_ENCODING": request.headers.get("Content-Encoding", ""),
         "HTTP_GIT_PROTOCOL": request.headers.get("Git-Protocol", ""),
     })
@@ -2059,7 +1948,6 @@ def git_backend(username, reponame, rest):
 
     process = subprocess.Popen([GIT_HTTP_BACKEND], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
-    # Feed the request body from a thread so large pushes stream straight through
     body_stream = request.stream if request.method == "POST" else None
     def feed():
         try:
@@ -2074,7 +1962,6 @@ def git_backend(username, reponame, rest):
                 pass
     threading.Thread(target=feed, daemon=True).start()
 
-    # git-http-backend speaks CGI: headers, a blank line, then the body
     status_code, response_headers = 200, []
     while True:
         line = process.stdout.readline()
@@ -2097,7 +1984,7 @@ def git_backend(username, reponame, rest):
             process.stdout.close()
             process.wait()
             if is_push and rest == "git-receive-pack":
-                fix_unborn_head(repo_dir)
+                fix_head(repo_dir)
 
     return Response(stream(), status_code, response_headers, direct_passthrough=True)
 
@@ -2119,9 +2006,8 @@ def edit_post(post_id):
     form = PostForm()
     p = 1
 
-    # Only communities where this user is allowed to post
     group_choices = [('account', 'My Account')]
-    for g in groups_user_can_post_in(current_user._id):
+    for g in postable_groups(current_user._id):
         group_choices.append((g['_id'], f"Community: {g['name']}"))
     form.post_to.choices = group_choices
     images = post_data.get("images") or []
@@ -2132,30 +2018,32 @@ def edit_post(post_id):
         form.visibility.data = post.visibility
         form.is_draft.data = post.is_draft
         form.post_to.data = post_data.get('group_id') or 'account'
+        form.confidence.data = post_data.get('confidence')
 
     if form.validate_on_submit():
         title, content = form.title.data, form.content.data
-        problem = post_text_problem(title, content, replacing=len(f"{post.title or ''}{post.content or ''}".encode()))
+        problem = post_problem(title, content, replacing=len(f"{post.title or ''}{post.content or ''}".encode()))
         if not problem and not (POST_MIN <= len(content) <= POST_MAX):
             problem = f"Posts need between {POST_MIN} and {POST_MAX} characters."
         if not problem:
             remove = set(request.form.getlist("remove_images")) & set(images)
-            added, problem = save_post_images(request.files.getlist("images"))
+            added, problem = save_images(request.files.getlist("images"))
         if problem:
             flash(problem, "warning")
             return render_template("forms/edit_post.html", form=form, p=p, post=post_data, images=images)
         new_images = [u for u in images if u not in remove] + added
-        changed = (title, content, new_images) != (post.title, post.content, images)
-        update = {"$set": {"title": title, "content": content, "images": new_images,
+        confidence = sure(form.confidence.data)
+        old_confidence = post_data.get("confidence")
+        changed = (title, content, new_images, confidence) != (post.title, post.content, images, old_confidence)
+        update = {"$set": {"title": title, "content": content, "images": new_images, "confidence": confidence,
                            "visibility": form.visibility.data, "is_draft": form.is_draft.data,
                            "group_id": form.post_to.data if form.post_to.data != 'account' else None,
                            **({"edited_at": dt.now()} if changed else {})}}
         if changed:
-            # Keep the earlier version so readers can see how the post changed
-            update["$addToSet"] = {"edit_history": {"title": post.title, "content": post.content,
-                                                    "images": images, "timestamp": dt.now()}}
+            update["$addToSet"] = {"edit_history": {"title": post.title, "content": post.content, "images": images,
+                                                    "confidence": old_confidence, "timestamp": dt.now()}}
         db.postdb.update_one({"_id": post_id}, update)
-        delete_post_images(current_user._id, remove)  # frees storage; history keeps the text
+        delete_images(current_user._id, remove)
         text_written(current_user._id, title, content, replacing=len(f"{post.title or ''}{post.content or ''}".encode()))
         auto_flag('post', post_id, current_user._id, f"{title}\n{content}", url_for('post_view', post_id=post_id))
         flash("Post updated.", "success")
@@ -2164,22 +2052,25 @@ def edit_post(post_id):
         flash(f"Please fix: {form.errors}", "danger")
     return render_template("forms/edit_post.html", form=form, p=p, post=post_data, images=images)
 
-# Optional study/quiz section (QUIZ_ENABLED=0 turns it off)
-from thought import quiz
-# File sharing (/files and /f/<token>)
 from thought import files
-# Moderation team account and site privileges
-from thought.moderation import has_perm, is_team, is_reserved_username, TEAM_ID, auto_flag, name_is_clean
+from thought.moderation import has_perm, is_team, is_reserved, auto_flag, name_is_clean
 
-# Communities: public / invite-only groups with chat, files and permissions
-from thought.communities import can_view_group_id, groups_user_can_post_in
+from thought.communities import can_view_group_id, postable_groups
 
-# Stories (24 hours) and gallery albums
 from thought.gallery import (media_with_albums, user_albums, album_from_form, add_to_album,
                      stories_bar, has_active_story)
 
-# Chunked, resumable uploads for the gallery and Files page
 from thought import uploads
-# Site-wide rate limits and the per-person text allowance
 from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
 from thought.profanity import screen
+from thought import journal, issues
+
+
+def _fix_timestamps():
+    old = re.compile(r"^(\d\d:\d\d:\d\d) (\d{4}-\d\d-\d\d)$")
+    for p in db.postdb.find({"timestamp": old}):
+        m = old.match(p["timestamp"])
+        db.postdb.update_one({"_id": p["_id"]}, {"$set": {"timestamp": f"{m.group(2)} {m.group(1)}"}})
+
+
+_fix_timestamps()

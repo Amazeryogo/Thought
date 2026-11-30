@@ -1,21 +1,23 @@
 import os
 import json
 import socket
-import re
 import time
 import threading
 from datetime import datetime
-from copy import deepcopy
 from queue import Queue, Empty
 
-# Errors travel under a key no document can have, so a stored field called "error" isn't mistaken for one
+try:
+    from thought import _fast
+except ImportError:
+    _fast = None
+
 DB_ERROR_KEY = "__db_error__"
 
 ASCENDING = 1
 DESCENDING = -1
 PORT = 9001
 MAX_RETRIES = 5
-INITIAL_BACKOFF = 0.5 # seconds
+INITIAL_BACKOFF = 0.5
 
 class ConnectionPool:
     def __init__(self, host='127.0.0.1', port=PORT, max_connections=10):
@@ -36,7 +38,6 @@ class ConnectionPool:
                     if s:
                         self.created_count += 1
                         return s
-            # If pool is full and no connections available, wait a bit
             try:
                 return self.pool.get(block=True, timeout=timeout)
             except Empty:
@@ -103,21 +104,21 @@ class Collection:
             try:
                 conn.sendall((json.dumps(request) + "\n").encode('utf-8'))
 
-                response_data = b""
+                buf = bytearray()
                 while True:
-                    chunk = conn.recv(4096)
+                    chunk = conn.recv(262144)
                     if not chunk:
                         raise socket.error("Connection closed")
-                    response_data += chunk
-                    if b"\n" in response_data:
+                    buf += chunk
+                    if chunk.endswith(b"\n"):
                         break
 
                 _pool.release_connection(conn)
-                response = json.loads(response_data.decode('utf-8'))
+                response = json.loads(buf)
                 if isinstance(response, dict) and DB_ERROR_KEY in response:
                     raise DatabaseError(response[DB_ERROR_KEY])
                 return self._deserialize_response(response)
-            except (socket.error, json.JSONDecodeError) as e:
+            except (socket.error, json.JSONDecodeError):
                 _pool.drop_connection(conn)
                 retries += 1
                 time.sleep(backoff)
@@ -129,11 +130,13 @@ class Collection:
         raise DatabaseError(f"Failed to connect to database server after {MAX_RETRIES} attempts")
 
     def _serialize_query(self, query):
+        if _fast:
+            return _fast.enc_query(query)
         if not isinstance(query, dict):
             return query
         new_query = {}
         for k, v in query.items():
-            if hasattr(v, 'pattern'): # Regex object
+            if hasattr(v, 'pattern'):
                 new_query[k] = f"__RE__{v.pattern}|{v.flags}"
             elif isinstance(v, dict):
                 new_query[k] = self._serialize_query(v)
@@ -144,6 +147,8 @@ class Collection:
         return new_query
 
     def _serialize_doc(self, doc):
+        if _fast:
+            return _fast.enc_doc(doc)
         if isinstance(doc, datetime):
             return {"$date": doc.isoformat()}
         if isinstance(doc, dict):
@@ -156,6 +161,8 @@ class Collection:
         return [self._serialize_query(stage) for stage in pipeline]
 
     def _deserialize_response(self, data):
+        if _fast:
+            return _fast.undate(data)
         if isinstance(data, dict):
             if "$date" in data:
                 return datetime.fromisoformat(data["$date"])
@@ -220,26 +227,17 @@ class Cursor:
 
     def _fetch(self):
         if self._results is None:
-            # Implement server-side limit/skip
+            sort = self._sort_config
+            if sort is not None:
+                key, order = sort
+                sort = [list(p) for p in key] if isinstance(key, list) else \
+                    [list(p) for p in key.items()] if isinstance(key, dict) else [[key, order]]
             self._results = self.collection._send_cmd('find',
                 query=self.collection._serialize_query(self.query),
                 limit=self._limit_n,
-                skip=self._skip_n
+                skip=self._skip_n,
+                sort=sort
             ) or []
-
-            if self._sort_config:
-                key, order = self._sort_config
-                if isinstance(key, list):
-                    for k, o in reversed(key):
-                        self._results.sort(key=lambda x: (v if (v := x.get(k)) is not None else ""), reverse=(o == DESCENDING))
-                elif isinstance(key, dict):
-                    for k, o in reversed(list(key.items())):
-                        self._results.sort(key=lambda x: (v if (v := x.get(k)) is not None else ""), reverse=(o == DESCENDING))
-                else:
-                    self._results.sort(key=lambda x: (v if (v := x.get(key)) is not None else ""), reverse=(order == DESCENDING))
-
-            if self._limit_n is not None:
-                self._results = self._results[:self._limit_n]
         return self._results
 
     def __iter__(self):

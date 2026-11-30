@@ -1,4 +1,9 @@
+import os
+
 from thought.routes import *
-print("Starting Thought at \n"+ "http://0.0.0.0:8080 on "+str(bruh.now().time()))
+
 if __name__ == "__main__":
-    app.run(host='0.0.0.0', port=8080)
+    from werkzeug.serving import run_simple
+    port = int(os.environ.get("PORT", "8080"))
+    print(f"Starting Thought at http://0.0.0.0:{port} on {bruh.now().time()}", flush=True)
+    run_simple("0.0.0.0", port, app, threaded=True, use_reloader=False, use_debugger=False)

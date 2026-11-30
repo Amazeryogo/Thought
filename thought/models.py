@@ -1,9 +1,8 @@
 from thought.core import *
 from werkzeug.security import check_password_hash
-import markdown
 from itsdangerous import URLSafeTimedSerializer as Serializer
-from flask_mail import Message as FlaskMessage
-from thought.core import app, mail
+from thought.core import app
+from thought import mailer
 import uuid
 import re
 import html
@@ -20,7 +19,6 @@ class User(UserMixin):
         self.git_token = git_token or uuid.uuid4().hex
         self.last_seen = last_seen
 
-        # Load from DB to ensure arrays are present, or use kwargs
         self.followers = followers or kwargs.get('followers') or []
         self.following = following or kwargs.get('following') or []
         self.follow_requests = kwargs.get('follow_requests', [])
@@ -31,19 +29,9 @@ class User(UserMixin):
         self.last_data_export = kwargs.get('last_data_export')
         self.bookmarks = kwargs.get('bookmarks', [])
 
-        # Store other extra kwargs
         for k, v in kwargs.items():
             if not hasattr(self, k):
                 setattr(self, k, v)
-    def is_authenticated(self):
-        return True
-
-    def is_active(self):
-        return True
-
-    def is_anonymous(self):
-        return False
-
     def get_id(self):
         return self._id
     def get_followers(self):
@@ -69,11 +57,16 @@ class User(UserMixin):
 
         ls = self.last_seen
         if isinstance(ls, str):
-            try: ls = bruh.strptime(ls, '%H:%M:%S %Y-%m-%d')
-            except: return ls
+            for fmt in ('%Y-%m-%d %H:%M:%S', '%H:%M:%S %Y-%m-%d'):
+                try:
+                    ls = bruh.strptime(ls, fmt)
+                    break
+                except ValueError:
+                    pass
+            else:
+                return ls
 
         now = bruh.utcnow()
-        # Handle naive vs aware datetime if necessary, though project seems naive
         if ls.tzinfo is not None and now.tzinfo is None:
             now = now.replace(tzinfo=ls.tzinfo)
         elif ls.tzinfo is None and now.tzinfo is not None:
@@ -136,7 +129,6 @@ class User(UserMixin):
             return check_password_hash(verify_user.password, password)
         return True
 
-    # rewrite register function
     @classmethod
     def register(cls, username, email, password, invcode):
         user = User.get_by_username(username)
@@ -173,17 +165,12 @@ class User(UserMixin):
     def avatar(cls, _id):
         return f'/avatar/{_id}'
 
-    def get_followers_number(self):
+    def count_followers(self):
         return len(self.get_followers())
 
-    def get_following_number(self):
+    def count_following(self):
         return len(self.get_following())
 
-    def add_follower(self, id):
-        self.followers.append(id)
-
-    def add_following(self, id):
-        self.following.append(id)
 
     def save_to_db(self):
         db.userdb.insert_one(self.json())
@@ -195,7 +182,6 @@ class User(UserMixin):
 
     def get_reset_token(self):
         s = Serializer(app.config['SECRET_KEY'], salt='password-reset')
-        # Part of the current password hash goes in the token, so a link stops working once it's used
         return s.dumps({'user_id': self.get_id(), 'pw': (self.password or '')[-12:]})
 
     @staticmethod
@@ -212,7 +198,6 @@ class User(UserMixin):
 
     @classmethod
     def reset_password(cls, email):
-        """Email a reset link if an account uses this address. Sending happens in the background."""
         user = cls.get_by_email(email)
         if not user:
             return
@@ -225,8 +210,7 @@ class User(UserMixin):
             print(f"[password reset] Mail is not configured. Reset link for {user.username}: {link}", flush=True)
             return
 
-        msg = FlaskMessage('Reset your Thought password', recipients=[user.email])
-        msg.body = f'''Hi {user.username},
+        body = f'''Hi {user.username},
 
 Someone asked to reset the password for your Thought account. To choose a new one, open this link:
 
@@ -234,22 +218,14 @@ Someone asked to reset the password for your Thought account. To choose a new on
 
 The link works once and expires in {minutes} minutes. If you didn't ask for this, ignore this email and your password stays the same.
 '''
-        msg.html = f'''<div style="font-family:ui-monospace,Menlo,monospace;max-width:520px;margin:auto;padding:24px;color:#1d1d1d">
+        page = f'''<div style="font-family:ui-monospace,Menlo,monospace;max-width:520px;margin:auto;padding:24px;color:#1d1d1d">
 <h2 style="margin:0 0 12px">Reset your password</h2>
 <p>Hi {html.escape(user.username)},</p>
 <p>Someone asked to reset the password for your Thought account.</p>
 <p style="margin:24px 0"><a href="{link}" style="background:#1d1d1d;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none">Choose a new password</a></p>
 <p style="color:#666;font-size:13px">The link works once and expires in {minutes} minutes. If you didn't ask for this, ignore this email and your password stays the same.</p>
 </div>'''
-
-        def send(message):
-            with app.app_context():
-                try:
-                    mail.send(message)
-                except Exception as e:
-                    print(f"[password reset] Could not send email to user {user.username}: {e}", flush=True)
-        import threading
-        threading.Thread(target=send, args=(msg,), daemon=True).start()
+        mailer.send_in_background(mailer.build(user.email, 'Reset your Thought password', body, page), 'password reset')
 def get_idd(username):
     user = db.userdb.find_one({"username": re.compile(f"^{re.escape(username)}$", re.I)})
     return user['_id'] if user else None
@@ -294,7 +270,7 @@ class Notification:
     def __init__(self, user_id, type, sender_id, post_id=None, comment_id=None, timestamp=None, read=False, _id=None, **kwargs):
         self._id = uuid.uuid4().hex if _id is None else _id
         self.user_id = user_id
-        self.type = type # 'like', 'comment', 'follow', 'mention'
+        self.type = type
         self.sender_id = sender_id
         self.post_id = post_id
         self.comment_id = comment_id
@@ -318,7 +294,7 @@ class Notification:
 
     @classmethod
     def create(cls, user_id, type, sender_id, post_id=None, comment_id=None):
-        if user_id == sender_id: return # Don't notify self
+        if user_id == sender_id: return
         notif = cls(user_id, type, sender_id, post_id, comment_id)
         notif.save_to_db()
         return notif
@@ -332,7 +308,7 @@ class Notification:
     def mark_all_read(cls, user_id):
         db.notificationsdb.update_many({"user_id": user_id, "read": False}, {"$set": {"read": True}})
 class Messages:
-    def __init__(self, sender=None, receiver=None, timestamp=None, message=None, _id=None, reactions=None, media=None, read=False, story=None, **kwargs):
+    def __init__(self, sender=None, receiver=None, timestamp=None, message=None, _id=None, reactions=None, media=None, read=False, story=None, post=None, **kwargs):
         self.sender = sender or kwargs.get('sender')
         self.receiver = receiver or kwargs.get('receiver')
         self.timestamp = timestamp or kwargs.get('timestamp')
@@ -342,11 +318,12 @@ class Messages:
         self.reactions = reactions if reactions is not None else {}
         self.media = media
         self.read = read
-        self.story = story  # {"kind": "reply"|"share", "story_id", "owner"} for story replies and shares
+        self.story = story
+        self.post = post
 
     def json(self):
         if isinstance(self.timestamp, str):
-            formatted_timestamp = self.timestamp # It's already a string
+            formatted_timestamp = self.timestamp
         else:
             formatted_timestamp = self.timestamp.strftime("%I:%M %p - %b %d, %Y")
         return {
@@ -358,26 +335,15 @@ class Messages:
             "reactions": self.reactions,
             "media": self.media,
             "read": self.read,
-            "story": self.story
+            "story": self.story,
+            "post": self.post
         }
 
-    @classmethod
-    def get_chat(cls, user1, user2, before=None, limit=20):
-        query = {"$or": [{"sender": user1, "receiver": user2}, {"sender": user2, "receiver": user1}]}
-        if before:
-            before_message = db.messagesdb.find_one({"_id": before})
-            if before_message:
-                query["timestamp"] = {"$lt": before_message["timestamp"]}
-
-        chats = db.messagesdb.find(query).sort("timestamp", -1).limit(limit)
-        chats = list(chats)
-        chats.reverse()
-        return [cls(**chat) for chat in chats]
 
     @classmethod
-    def send_message(cls, sender, receiver, message, media=None, story=None):
+    def send_message(cls, sender, receiver, message, media=None, story=None, post=None):
         timestamp = bruh.now()
-        new_message = cls(sender=sender, receiver=receiver, timestamp=timestamp, message=message, media=media, story=story)
+        new_message = cls(sender=sender, receiver=receiver, timestamp=timestamp, message=message, media=media, story=story, post=post)
         new_message.save_to_db()
         return new_message.json()
 
@@ -390,7 +356,6 @@ class Messages:
 
     @classmethod
     def get_conversations(cls, _id):
-        # Optimized to get conversations with last message and unread count
         pipeline = [
             {"$match": {"$or": [{"sender": _id}, {"receiver": _id}]}},
             {"$sort": {"timestamp": -1}},
@@ -417,15 +382,6 @@ class Messages:
         ]
         return list(db.messagesdb.aggregate(pipeline))
 
-    @classmethod
-    def get_users(self):
-        # Keeping for backward compatibility if needed, but get_conversations is better
-        users = []
-        for i in db.messagesdb.find({"$or": [{"sender": current_user._id}, {"receiver": current_user._id}]}):
-            other = i['receiver'] if i['sender'] == current_user._id else i['sender']
-            if other not in users:
-                users.append(other)
-        return users
 
     def save_to_db(self):
         db.messagesdb.insert_one({
@@ -437,17 +393,9 @@ class Messages:
             "reactions": self.reactions,
             "media": self.media,
             "read": self.read,
-            "story": self.story
+            "story": self.story,
+            "post": self.post
         })
-
-    @classmethod
-    def get_last_message(cls, user1, user2):
-        chat = db.messagesdb.find_one(
-            {"$or": [{"sender": user1, "receiver": user2}, {"sender": user2, "receiver": user1}]},
-            sort=[("timestamp", -1)]
-        )
-        return chat
-
 
 
 class Post:
@@ -471,6 +419,8 @@ class Post:
         self.reactions = kwargs.get('reactions', {})
         self.views = kwargs.get('views', 0)
         self.group_id = kwargs.get('group_id')
+        self.quote_of = kwargs.get('quote_of')
+        self.confidence = kwargs.get('confidence')
 
     def json(self):
         return {
@@ -491,7 +441,9 @@ class Post:
             "edit_history": self.edit_history,
             "reactions": self.reactions,
             "views": self.views,
-            "group_id": self.group_id
+            "group_id": self.group_id,
+            "quote_of": self.quote_of,
+            "confidence": self.confidence
         }
 
     @classmethod
@@ -511,7 +463,7 @@ class Post:
             liked_by.remove(userx)
         else:
             liked_by.add(userx)
-            disliked_by.discard(userx)  # can't both like and dislike
+            disliked_by.discard(userx)
         db.postdb.update_one(
             {"_id": _id},
             {
@@ -548,14 +500,8 @@ class Post:
             }
         )
 
-    @classmethod
-    def get_by_user_id(cls, user_id):
-        data = db.postdb.find({"user_id": user_id})
-        if data is not None:
-            return cls(**data)
 
     def save_to_db(self):
-        self.content = markdown.markdown(self.content)
         db.postdb.insert_one(self.json())
 
 
@@ -572,6 +518,7 @@ class Comment:
         self.timestamp = bruh.now() if timestamp is None else timestamp
         self.likes = 0 if likes is None else likes
         self.liked_by = [] if liked_by is None else liked_by
+        self.kind = kwargs.get('kind') or 'comment'
 
     def json(self):
         return {
@@ -583,20 +530,22 @@ class Comment:
             "parent_comment_id": self.parent_comment_id,
             "timestamp": self.timestamp,
             "likes": self.likes,
-            "liked_by": self.liked_by
+            "liked_by": self.liked_by,
+            "kind": self.kind
         }
 
     def save_to_db(self):
         db.commentdb.insert_one(self.json())
 
     @classmethod
-    def create(cls, post_id, user_id, content, parent_comment_id=None):
+    def create(cls, post_id, user_id, content, parent_comment_id=None, kind='comment'):
         new_comment = cls(
             username=get_username(user_id),
             post_id=post_id,
             user_id=user_id,
             content=content,
-            parent_comment_id=parent_comment_id
+            parent_comment_id=parent_comment_id,
+            kind=kind
         )
         new_comment.save_to_db()
         return new_comment
@@ -671,7 +620,7 @@ class Repository:
         return None
 
     @classmethod
-    def get_by_owner_and_name(cls, owner, name):
+    def get_by_name(cls, owner, name):
         data = db.reposdb.find_one({
             "owner": re.compile(f"^{re.escape(owner)}$", re.I),
             "name": re.compile(f"^{re.escape(name)}$", re.I)

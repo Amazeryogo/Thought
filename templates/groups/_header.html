@@ -40,7 +40,7 @@
             {% endif %}
           </form>
           {% if invited %}
-          <form action="{{ url_for('group_decline_invite', group_id=group._id) }}" method="POST"><button class="btn btn-outline-dark rounded-pill btn-sm">Decline</button></form>
+          <form action="{{ url_for('group_decline', group_id=group._id) }}" method="POST"><button class="btn btn-outline-dark rounded-pill btn-sm">Decline</button></form>
           {% endif %}
         {% endif %}
       </div>

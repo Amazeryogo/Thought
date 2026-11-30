@@ -22,24 +22,6 @@
     </div>
   </div>
 
-  {% if stat %}<pre class="code-block p-3 small mb-3">{{ stat|join('\n') }}</pre>{% endif %}
-
-  {% for f in files %}
-  <div class="card mb-3 overflow-hidden">
-    <div class="card-header bg-body-tertiary py-2 small fw-bold font-monospace text-truncate">{{ f.name }}</div>
-    <div class="diff-view">
-      {% for kind, line in f.lines %}<div class="dl dl-{{ kind }}">{{ line }}</div>{% else %}<div class="dl dl-meta">No textual changes.</div>{% endfor %}
-    </div>
-  </div>
-  {% endfor %}
-  {% if truncated %}<div class="alert alert-dark">This diff is too large to show in full.</div>{% endif %}
+  {% include "repo/_diff.html" %}
 </div>
-<style>
-  .diff-view { overflow-x: auto; font-size: .8rem; font-family: var(--bs-font-monospace); }
-  .dl { white-space: pre; padding: 0 .75rem; min-width: max-content; }
-  .dl-add { background: rgba(94, 141, 119, .2); }
-  .dl-del { background: rgba(172, 106, 100, .2); }
-  .dl-hunk { background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); }
-  .dl-meta { color: var(--bs-secondary-color); font-style: italic; }
-</style>
 {% endblock %}

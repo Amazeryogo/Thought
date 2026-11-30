@@ -1,22 +1,11 @@
-"""Communities (groups) for Thought.
-
-A community is either public (anyone can join and read it) or invite-only (members
-join through an invite, an invite link or, if the owner allows it, an approved
-request; only members can read it).
-
-Each community has a group chat, shared files and posts. The owner chooses what
-regular members may do and can give individual members extra permissions; moderators
-get all of them. Site staff with the "Manage communities" privilege act as owners.
-"""
 import os
 import time
 import uuid
 import secrets
 from datetime import datetime
 
-import markdown
 from flask import render_template, request, redirect, url_for, flash, abort, jsonify, send_file
-from flask_login import login_required, current_user
+from thought.auth import login_required, current_user
 from werkzeug.utils import secure_filename
 
 from thought.core import app, db, ASCENDING, DESCENDING
@@ -26,7 +15,6 @@ from thought.profanity import filter_profanity
 from thought import files as filestore
 from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
 
-# key -> (label, description)
 GROUP_PERMS = {
     "post": ("Post", "Create posts in the community"),
     "chat": ("Chat", "Send messages in the group chat"),
@@ -42,13 +30,10 @@ GROUP_FILES_QUOTA = int(os.environ.get("GROUP_FILES_QUOTA_MB", "2048")) * 1024 *
 CHAT_MAX = 1000
 
 
-# ---------------------------------------------------------------- helpers
-
 def load_group(group_id):
     g = db.groupsdb.find_one({"_id": group_id})
     if not g:
         abort(404)
-    # Older communities predate these fields; they required approval, so they're invite-only
     g.setdefault("visibility", "invite")
     g.setdefault("allow_requests", True)
     g.setdefault("member_perms", list(DEFAULT_MEMBER_PERMS))
@@ -59,7 +44,6 @@ def load_group(group_id):
 
 
 def is_manager(g, uid):
-    """Owner, or site staff allowed to manage any community."""
     return uid == g.get("owner_id") or has_perm(current_user, "manage_communities")
 
 
@@ -91,7 +75,6 @@ def can_view(g, uid=None):
 
 
 def can_view_group_id(group_id):
-    """For other modules: may the current user read posts from this community?"""
     if not group_id:
         return True
     g = db.groupsdb.find_one({"_id": group_id})
@@ -102,7 +85,7 @@ def can_view_group_id(group_id):
         or current_user._id == g.get("owner_id") or has_perm(current_user, "manage_communities")
 
 
-def groups_user_can_post_in(uid):
+def postable_groups(uid):
     result = []
     for g in db.groupsdb.find({"members": uid}):
         g = load_group(g["_id"])
@@ -133,8 +116,6 @@ def _add_member(g, uid):
     db.groupsdb.update_one({"_id": g["_id"]}, {"$pull": {"join_requests": uid}})
     db.groupsdb.update_one({"_id": g["_id"]}, {"$pull": {"invites": uid}})
 
-
-# ---------------------------------------------------------------- list & create
 
 @app.route("/groups")
 @login_required
@@ -177,8 +158,6 @@ def create_group():
     return render_template("forms/create_group.html", VISIBILITIES=VISIBILITIES)
 
 
-# ---------------------------------------------------------------- community pages
-
 @app.route("/group/<group_id>")
 @login_required
 def group_view(group_id):
@@ -187,7 +166,6 @@ def group_view(group_id):
     posts = []
     if ctx["can_view"]:
         for p in db.postdb.find({"group_id": group_id, "is_draft": {"$ne": True}}).sort("timestamp", DESCENDING).limit(50):
-            p["content"] = markdown.markdown(p["content"])
             posts.append(p)
     return render_template("groups/view.html", tab="posts", posts=posts, User=User, **ctx)
 
@@ -239,8 +217,6 @@ def group_stats(group_id):
     return render_template("groups/stats.html", group=G(g), stats=stats)
 
 
-# ---------------------------------------------------------------- joining
-
 @app.route("/group/join/<group_id>", methods=["POST"])
 @login_required
 def join_group(group_id):
@@ -286,7 +262,7 @@ def group_invite(group_id):
 
 @app.route("/group/<group_id>/invite/decline", methods=["POST"])
 @login_required
-def group_decline_invite(group_id):
+def group_decline(group_id):
     load_group(group_id)
     db.groupsdb.update_one({"_id": group_id}, {"$pull": {"invites": current_user._id}})
     flash("Invite declined.", "info")
@@ -295,7 +271,7 @@ def group_decline_invite(group_id):
 
 @app.route("/group/<group_id>/invite-link/reset", methods=["POST"])
 @login_required
-def group_reset_invite_link(group_id):
+def group_reset_link(group_id):
     g = load_group(group_id)
     _require(g, "invite")
     db.groupsdb.update_one({"_id": group_id}, {"$set": {"invite_token": secrets.token_urlsafe(9)}})
@@ -318,7 +294,7 @@ def leave_group(group_id):
 
 @app.route("/group/request/<action>/<group_id>/<user_id>", methods=["POST"])
 @login_required
-def handle_group_request(action, group_id, user_id):
+def answer_join(action, group_id, user_id):
     g = load_group(group_id)
     _require(g, "approve_requests")
     if user_id not in g["join_requests"]:
@@ -332,8 +308,6 @@ def handle_group_request(action, group_id, user_id):
         flash("Request declined.", "info")
     return redirect(request.referrer or url_for("group_manage", group_id=group_id))
 
-
-# ---------------------------------------------------------------- managing
 
 @app.route("/group/manage/<group_id>")
 @login_required
@@ -446,8 +420,6 @@ def group_remove_post(group_id, post_id):
     return redirect(url_for("group_view", group_id=group_id))
 
 
-# ---------------------------------------------------------------- chat
-
 @app.route("/group/<group_id>/chat")
 @login_required
 def group_chat(group_id):
@@ -517,8 +489,6 @@ def group_message_delete(group_id, msg_id):
     text_freed(m["user_id"])
     return jsonify({"success": True})
 
-
-# ---------------------------------------------------------------- files
 
 def _group_file(group_id, file_id):
     rec = db.groupfiles.find_one({"_id": file_id, "group_id": group_id})

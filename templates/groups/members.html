@@ -16,7 +16,7 @@
     <div class="d-flex gap-2">
       <input class="form-control form-control-sm font-monospace" id="inviteUrl" value="{{ invite_url }}" readonly>
       <button class="btn btn-sm btn-outline-dark rounded-pill" type="button" onclick="navigator.clipboard.writeText(document.getElementById('inviteUrl').value); this.textContent='Copied'">Copy</button>
-      <form action="{{ url_for('group_reset_invite_link', group_id=group._id) }}" method="POST" onsubmit="return confirm('Make a new link? The old one will stop working.')">
+      <form action="{{ url_for('group_reset_link', group_id=group._id) }}" method="POST" onsubmit="return confirm('Make a new link? The old one will stop working.')">
         <button class="btn btn-sm btn-outline-dark rounded-pill text-nowrap">New link</button>
       </form>
     </div>

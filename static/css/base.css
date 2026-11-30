@@ -197,3 +197,17 @@ pre.code-block { background: #1d1d1d; color: #e8e8e8; border-radius: .75rem; }
 /* Story replies and shares inside DMs */
 .message-bubble .story-ref { color: inherit; opacity: .8; text-decoration: none; }
 .message-bubble .story-ref:hover { opacity: 1; text-decoration: underline; }
+
+.issue-open { color: #2f7d4f; }
+.issue-closed { color: var(--bs-secondary-color); }
+.issue-merged { color: #7b5ea7; }
+.issue-badge.issue-open { background: #2f7d4f; color: #fff; }
+.issue-badge.issue-closed { background: var(--bs-secondary-bg); color: var(--bs-body-color); }
+.issue-badge.issue-merged { background: #7b5ea7; color: #fff; }
+.kind-support { border-color: #2f7d4f !important; color: #2f7d4f !important; }
+.kind-challenge { border-color: #b4532a !important; color: #b4532a !important; }
+.kind-question { border-color: #3a6ea5 !important; color: #3a6ea5 !important; }
+.kind-evidence { border-color: #7b5ea7 !important; color: #7b5ea7 !important; }
+.quote-card:hover { background: var(--bs-tertiary-bg); }
+.wikilink { text-decoration: underline dotted; }
+.wikilink.missing { color: var(--bs-secondary-color); }

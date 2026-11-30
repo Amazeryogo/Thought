@@ -1,21 +1,10 @@
-"""Site moderation for Thought.
-
-A permanent system account, the Thought Moderation Team, is created on startup and
-can't be renamed, banned, blocked or made private. It holds every privilege and is
-the only account that can grant privileges to other users (moderators and such).
-Each user's privileges are listed in their Settings.
-
-Log in to the team account with the username ThoughtModTeam. Its password comes from
-MODERATION_PASSWORD; without that, one is generated on first start and saved to
-DB/moderation_password.txt.
-"""
 import os
 import re
 import secrets
 from datetime import datetime
 
-from flask import render_template, request, redirect, url_for, flash, abort, jsonify
-from flask_login import login_required, current_user, logout_user
+from flask import render_template, request, redirect, url_for, flash, abort
+from thought.auth import login_required, current_user, logout_user
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from thought.core import app, db, DESCENDING
@@ -28,7 +17,6 @@ TEAM_NAME = "Thought Moderation Team"
 TEAM_ABOUT = "The official moderation account for Thought."
 PASSWORD_FILE = os.path.join("DB", "moderation_password.txt")
 
-# key -> (label, what it lets you do)
 PERMISSIONS = {
     "review_reports": ("Review reports", "See reports sent by users and resolve them."),
     "remove_content": ("Remove content", "Delete any post or comment that breaks the rules."),
@@ -40,18 +28,14 @@ PRESETS = {
     "Moderator": ["review_reports", "remove_content"],
     "Admin": ["review_reports", "remove_content", "ban_users", "manage_communities"],
 }
-# Usernames nobody can register or rename to, so the team can't be impersonated
 RESERVED_USERNAMES = {"thoughtmodteam", "thoughtmoderation", "moderation", "moderator", "moderators",
                       "admin", "administrator", "thought", "thoughtteam", "support", "staff"}
 
 
-def ensure_team_account():
-    """Create the team account if it's missing, and keep its fixed details in place."""
+def ensure_team():
     data = db.userdb.find_one({"_id": TEAM_ID})
     env_password = os.environ.get("MODERATION_PASSWORD")
     if not data:
-        # Several workers start at once; the insert is idempotent, and only the worker whose
-        # password ends up stored writes the password file
         password = env_password or secrets.token_urlsafe(12)
         team = User(TEAM_USERNAME, f"moderation@{TEAM_ID}.invalid", generate_password_hash(password), "system",
                     _id=TEAM_ID, aboutme=TEAM_ABOUT, last_seen=datetime.now())
@@ -84,7 +68,6 @@ def is_team(user_or_id):
 
 
 def user_permissions(user):
-    """All privileges a user has. Accepts a User or a user record."""
     if user is None:
         return set()
     data = user if isinstance(user, dict) else user.json() | {"permissions": getattr(user, "permissions", [])}
@@ -100,7 +83,7 @@ def has_perm(user, perm):
     return perm in user_permissions(record)
 
 
-def is_reserved_username(name):
+def is_reserved(name):
     return (name or "").strip().lower() in RESERVED_USERNAMES
 
 
@@ -108,7 +91,6 @@ _badge_cache = {}
 
 
 def user_badge(user_id):
-    """'team', 'verified' or None, for showing a badge next to a name."""
     if not user_id:
         return None
     if user_id == TEAM_ID:
@@ -124,7 +106,7 @@ def user_badge(user_id):
 
 
 @app.context_processor
-def inject_moderation():
+def mod_helpers():
     perms = set()
     if current_user.is_authenticated:
         perms = user_permissions(db.userdb.find_one({"_id": current_user._id}) or {})
@@ -133,29 +115,17 @@ def inject_moderation():
 
 
 @app.before_request
-def drop_banned_sessions():
-    # A ban takes effect immediately, not just at the next login
+def drop_banned():
     if current_user.is_authenticated and getattr(current_user, "is_banned", False):
         logout_user()
         flash("Your account has been banned.", "danger")
         return redirect(url_for("login"))
 
 
-# ---------------------------------------------------------------- automatic moderation
-
-STRIKE_LIMIT, STRIKE_WINDOW = 3, 86400  # severe hits per day before the account itself is flagged
-
-
-def clean(text):
-    """Mask profanity. Use for anything people write; pair with auto_flag once the item has an id."""
-    return screen(text)[0]
+STRIKE_LIMIT, STRIKE_WINDOW = 3, 86400
 
 
 def name_is_clean(text):
-    """Names (usernames, communities, repositories, albums) are rejected rather than masked.
-
-    Names are often run together (shithead99, BadWordFan), so they're also checked with
-    numbers trimmed off the ends, separators turned into spaces and camelCase split."""
     text = text or ""
     variants = {
         text,
@@ -168,9 +138,6 @@ def name_is_clean(text):
 
 
 def auto_flag(kind, target_id, user_id, text, link=None):
-    """If text has slurs, harassment or threats, put it in the moderation queue.
-
-    Returns the severity ("mild", "severe" or None). Mild swearing is only masked."""
     masked, severity, found = screen(text or "")
     if severity != "severe" or user_id == TEAM_ID:
         return severity
@@ -202,8 +169,6 @@ def _require(perm):
     if not has_perm(current_user, perm):
         abort(403)
 
-
-# ---------------------------------------------------------------- dashboard
 
 @app.route("/moderation")
 @login_required
@@ -301,7 +266,7 @@ def _remove_target(kind, target_id):
     elif kind == "group_message":
         db.groupmsgs.delete_one({"_id": target_id})
     elif kind == "story":
-        db.storiesdb.update_one({"_id": target_id}, {"$set": {"expires": 0}})  # purged on the next sweep
+        db.storiesdb.update_one({"_id": target_id}, {"$set": {"expires": 0}})
 
 
 @app.route("/moderation/remove/<kind>/<target_id>", methods=["POST"])
@@ -362,4 +327,4 @@ def set_privileges(user_id):
     return redirect(request.referrer or url_for("moderation", tab="team"))
 
 
-ensure_team_account()
+ensure_team()

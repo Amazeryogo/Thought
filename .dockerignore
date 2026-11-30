@@ -14,3 +14,5 @@ openrouterapikey.txt
 FILES
 HOSTING_GUIDE.md
 .env
+native/thoughtdb
+thought/_fast.so

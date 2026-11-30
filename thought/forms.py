@@ -1,6 +1,5 @@
-from flask_wtf import FlaskForm
-from wtforms import StringField, TextAreaField, PasswordField, BooleanField, SubmitField, MultipleFileField
-from wtforms.validators import DataRequired, Email, EqualTo
+from thought.formlib import (FlaskForm, StringField, TextAreaField, PasswordField, BooleanField, SubmitField,
+                             MultipleFileField, SelectField, IntegerField, DataRequired, Email, EqualTo)
 
 
 class LoginForm(FlaskForm):
@@ -17,8 +16,6 @@ class CreateUserForm(FlaskForm):
     submit = SubmitField('Join Thought')
 
 
-from wtforms import SelectField
-
 class PostForm(FlaskForm):
     title = StringField('Title', validators=[DataRequired()])
     content = TextAreaField('Content', validators=[DataRequired()])
@@ -29,6 +26,7 @@ class PostForm(FlaskForm):
     poll_options = StringField('Poll Options (comma separated)')
     poll_multiple = BooleanField('Allow multiple choices')
     is_draft = BooleanField('Save as Draft')
+    confidence = IntegerField('How sure are you? (%)', render_kw={"min": 0, "max": 100, "placeholder": "Optional"})
     submit = SubmitField('Post')
 
 
@@ -53,12 +51,9 @@ class ResetPasswordForm(FlaskForm):
 
 class CommentForm(FlaskForm):
     content = TextAreaField('Your Comment', validators=[DataRequired()], render_kw={"class": "form-control", "rows": 3})
+    kind = SelectField('Kind', choices=[('comment', 'Comment'), ('support', 'Supports'), ('challenge', 'Challenges'),
+                                        ('question', 'Question'), ('evidence', 'Evidence')], default='comment')
     submit = SubmitField('Post Comment', render_kw={"class": "btn btn-primary mt-2"})
-
-
-class MessageForm(FlaskForm):
-    message = TextAreaField('Message', validators=[DataRequired()])
-    submit = SubmitField('send')
 
 
 class RepositoryForm(FlaskForm):

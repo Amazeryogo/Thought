@@ -1,14 +1,3 @@
-"""File sharing section of Thought.
-
-Users upload PDFs and other files, manage them on /files, and share each one
-through an unguessable link (/f/<token>) that is either private (owner only),
-protected (anyone with the link and the password) or public (anyone with the
-link, no account needed).
-
-Files live under FILES_PATH/<user_id>/<file_id>.<ext>. Only an allowlist of
-extensions is accepted; nothing that a browser would run (HTML, SVG, JS) is
-ever stored, and only PDFs, images, audio, video and plain text are shown inline.
-"""
 import os
 import uuid
 import time
@@ -16,7 +5,7 @@ import secrets
 from datetime import datetime
 
 from flask import render_template, request, redirect, url_for, flash, send_file, abort, session
-from flask_login import login_required, current_user
+from thought.auth import login_required, current_user
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -25,12 +14,10 @@ from thought.profanity import filter_profanity
 
 FILES_PATH = os.environ.get("FILES_PATH", "FILES/")
 MAX_FILE_BYTES = int(os.environ.get("FILES_MAX_MB", "2048")) * 1024 * 1024
-# One allowance per person, shared by the Files page and the gallery
 QUOTA_BYTES = int(os.environ.get("STORAGE_QUOTA_MB", "2048")) * 1024 * 1024
 VISIBILITIES = ("private", "protected", "public")
-PASSWORD_ATTEMPTS, PASSWORD_WINDOW = 10, 600  # wrong passwords allowed per file and IP, per 10 minutes
+PASSWORD_ATTEMPTS, PASSWORD_WINDOW = 10, 600
 
-# extension -> (kind, mimetype, shown inline)
 TYPES = {
     "pdf": ("pdf", "application/pdf", True),
     "png": ("image", "image/png", True), "jpg": ("image", "image/jpeg", True),
@@ -70,11 +57,9 @@ def filesize(n):
 
 
 @app.context_processor
-def inject_file_helpers():
+def file_helpers():
     return dict(file_icon=lambda f: ICONS.get(f.get("kind"), "draft"))
 
-
-# ---------------------------------------------------------------- helpers
 
 def _path(rec):
     return os.path.join(FILES_PATH, rec["user_id"], f"{rec['_id']}.{rec['ext']}")
@@ -88,7 +73,6 @@ def _own(file_id):
 
 
 def _unlock_key(rec):
-    # Changing the password changes the key, so earlier unlocks stop working
     return f"{rec['_id']}:{(rec.get('password_hash') or '')[-16:]}"
 
 
@@ -104,13 +88,12 @@ def _can_view(rec):
 
 def _by_token(token):
     rec = db.filesdb.find_one({"token": token})
-    # Private files look exactly like missing ones to everyone but the owner
     if not rec or (rec["visibility"] == "private" and not _is_owner(rec)):
         abort(404)
     return rec
 
 
-def _too_many_attempts(rec):
+def _too_many(rec):
     key = f"file_pw:{rec['_id']}:{request.remote_addr}"
     now = time.time()
     db.ratelimits.delete_many({"key": key, "timestamp": {"$lt": now - PASSWORD_WINDOW}})
@@ -118,7 +101,6 @@ def _too_many_attempts(rec):
 
 
 def _set_visibility(rec_update, visibility, password, had_password):
-    """Validate a visibility change; returns an error message or None."""
     if visibility not in VISIBILITIES:
         return "Choose private, protected or public."
     if visibility == "protected":
@@ -132,8 +114,6 @@ def _set_visibility(rec_update, visibility, password, had_password):
     return None
 
 
-# ---------------------------------------------------------------- manager
-
 def _dir_size(path):
     try:
         return sum(e.stat().st_size for e in os.scandir(path) if e.is_file())
@@ -142,8 +122,7 @@ def _dir_size(path):
 
 
 def storage_used(user_id):
-    """Bytes a person is using: shared files, their gallery and the images in their posts."""
-    from thought.uploads import gallery_used  # uploads imports this module
+    from thought.uploads import gallery_used
     posts = _dir_size(os.path.join(IMAGED or "IMAGES", "users", secure_filename(user_id), "posts"))
     return sum(r.get("size", 0) for r in db.filesdb.find({"user_id": user_id})) + gallery_used(user_id) + posts
 
@@ -194,7 +173,6 @@ def files_upload():
                    uploaded_at=datetime.now(), views=0, downloads=0)
         path = _path(rec)
 
-        # Stream to disk, stopping as soon as a limit is crossed
         size, ok = 0, True
         with open(path, "wb") as out:
             while chunk := f.stream.read(1024 * 1024):
@@ -259,14 +237,12 @@ def files_delete(file_id):
     return redirect(url_for("files"))
 
 
-# ---------------------------------------------------------------- sharing
-
 @app.route("/f/<token>", methods=["GET", "POST"])
 def file_share(token):
     rec = _by_token(token)
     error = None
     if request.method == "POST" and rec["visibility"] == "protected" and not _can_view(rec):
-        blocked, key, now = _too_many_attempts(rec)
+        blocked, key, now = _too_many(rec)
         if blocked:
             error = "Too many wrong passwords. Try again in a few minutes."
         elif check_password_hash(rec.get("password_hash") or "", request.form.get("password", "")):

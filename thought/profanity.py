@@ -1,14 +1,3 @@
-"""Profanity filtering for Thought.
-
-screen(text) masks profanity and reports how bad it was:
-  - "mild":   swearing. Masked (f***), nothing else happens.
-  - "severe": slurs, harassment and threats. Masked, and the caller should send it
-              to the moderation queue (moderation.auto_flag does that).
-
-Matching sees through common disguises: letter swaps (sh1t, @ss, $hit), repeated
-letters (fuuuck), separators (f.u.c.k, f u c k) and common endings (fucking, shitty).
-It only matches whole words, so "class", "Scunthorpe" or "cocktail" are left alone.
-"""
 import re
 
 MILD = [
@@ -18,7 +7,6 @@ MILD = [
     "douche", "douchebag", "jackass", "dumbass", "dipshit", "shithead", "fuckface", "tits",
     "jizz", "cum", "skank",
 ]
-# Slurs and harassment. Kept as roots; endings like -s are matched automatically.
 SEVERE = [
     "nigger", "nigga", "faggot", "fag", "retard", "tranny", "chink", "spic", "kike", "wetback",
     "gook", "coon", "dyke", "paki", "raghead", "towelhead", "beaner",
@@ -27,7 +15,6 @@ SEVERE_PHRASES = [
     "kill yourself", "kill urself", "kys", "go die", "hope you die", "i will kill you",
     "i'll kill you", "neck yourself", "rape you",
 ]
-# Words that are fine even though they'd match a root plus an ending
 ALLOW = {"assess", "asses", "cocky", "dickens", "crapper", "cumin", "cums", "shitake", "spice"}
 
 SUFFIXES = "(?:s|es|ed|er|ers|ing|in|in'|y|ey|ty|tier|head|heads|face|hole|holes)?"
@@ -43,7 +30,6 @@ def _letter(ch):
 
 
 def _word_pattern(word, suffixes=True):
-    # Letters may repeat and may be split by one separator: f.u.c.k, f u c k, fuuuck
     body = r"[\W_]?".join(_letter(c) if c.isalnum() else r"\s*" for c in word)
     return body + (SUFFIXES if suffixes else "")
 
@@ -68,7 +54,6 @@ def _mask(match):
 
 
 def screen(text):
-    """Return (masked_text, severity, found) where severity is None, "mild" or "severe"."""
     if not text:
         return text, None, []
     found, severity = [], None
@@ -84,9 +69,4 @@ def screen(text):
 
 
 def filter_profanity(text):
-    """Mask profanity in text. Kept for existing callers."""
     return screen(text)[0]
-
-
-def contains_profanity(text):
-    return screen(text)[1] is not None

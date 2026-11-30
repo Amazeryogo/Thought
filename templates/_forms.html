@@ -3,6 +3,7 @@
 {% macro render_field(field, class_='') %}
   {% if field.type in ('CSRFTokenField', 'HiddenField') %}
     {{ field() }}
+    {% for e in field.errors %}<div class="alert alert-warning py-2 small">{{ e }}</div>{% endfor %}
   {% elif field.type == 'SubmitField' %}
     {{ field(class=class_ or 'btn btn-dark rounded-pill w-100 mt-2') }}
   {% elif field.type == 'BooleanField' %}

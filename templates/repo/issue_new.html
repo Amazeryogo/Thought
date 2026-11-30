@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "repo/_header.html" %}
+  <h2 class="h4 mb-3">New {{ 'pull request' if kind == 'pull' else 'issue' }}</h2>
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    {% if kind == 'pull' %}
+      {% if branches|length < 2 %}
+      <div class="alert alert-warning">A pull request needs at least two branches. Push a branch first, for example <code>git push origin my-change</code>.</div>
+      {% endif %}
+      <div class="row g-2 mb-3 align-items-end">
+        <div class="col-sm">
+          <label class="form-label" for="source">Merge changes from</label>
+          <select class="form-select" id="source" name="source" required>{% for b in branches %}<option {{ 'selected' if b == form.source }}>{{ b }}</option>{% endfor %}</select>
+        </div>
+        <div class="col-sm-auto text-center pb-2"><span class="material-symbols-outlined">arrow_forward</span></div>
+        <div class="col-sm">
+          <label class="form-label" for="target">into</label>
+          <select class="form-select" id="target" name="target" required>{% for b in branches %}<option {{ 'selected' if b == (form.target or ('main' if 'main' in branches else branches[0])) }}>{{ b }}</option>{% endfor %}</select>
+        </div>
+      </div>
+    {% endif %}
+    <div class="mb-3">
+      <label class="form-label" for="title">Title</label>
+      <input class="form-control" id="title" name="title" value="{{ form.title }}" maxlength="150" required>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="body">Description</label>
+      <textarea class="form-control" id="body" name="body" rows="8" maxlength="20000">{{ form.body }}</textarea>
+      <div class="form-text">Markdown works.</div>
+    </div>
+    <button class="btn btn-dark rounded-pill px-4">Create</button>
+  </form>
+</div>
+{% endblock %}

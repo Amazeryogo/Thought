@@ -1,7 +1,9 @@
 export PORT="8080"
 export IMAGES_PATH="IMAGES/" # add your own
 export REPOS_PATH="repos/" # add your own
-python3 -m thought.database_server &
+[ -x native/thoughtdb ] || gcc -O2 -o native/thoughtdb native/thoughtdb.c -lpthread -lm || exit 1
+[ -f thought/_fast.so ] || gcc -O2 -shared -fPIC -I"$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])')" -o thought/_fast.so native/_fast.c 2>/dev/null
+./native/thoughtdb &
 
 # Wait for DB to be ready
 echo "Waiting for database server to start..."
@@ -10,4 +12,4 @@ for i in {1..10}; do
     sleep 1
 done
 
-gunicorn -w 4 -b 0.0.0.0:8080 --timeout 600 app:app
+exec gunicorn -w "${WORKERS:-2}" --threads "${THREADS:-8}" -b 0.0.0.0:"$PORT" --timeout 600 app:app

@@ -9,7 +9,7 @@
       <p class="text-body-secondary small mb-0">Group your photos and videos into albums. Albums show up as filters on your profile.</p>
     </div>
     <a href="/{{ current_user.username }}" class="btn btn-outline-dark rounded-pill btn-sm">View profile</a>
-    <a href="{{ url_for('upload_content', album=album._id if album else None) }}" class="btn btn-dark btn-plus" title="Upload" aria-label="Upload"><span class="material-symbols-outlined">add</span></a>
+    <a href="{{ url_for('upload_media', album=album._id if album else None) }}" class="btn btn-dark btn-plus" title="Upload" aria-label="Upload"><span class="material-symbols-outlined">add</span></a>
   </div>
 
   <div class="row g-4">
@@ -81,7 +81,7 @@
       {% else %}
       <div class="text-center text-body-secondary py-5">
         <span class="material-symbols-outlined display-4">photo_library</span>
-        <p class="mt-2">{{ 'This album is empty. Select items under All media and add them here.' if album else 'Nothing here yet.' }} <a href="{{ url_for('upload_content', album=album._id if album else None) }}">Upload</a></p>
+        <p class="mt-2">{{ 'This album is empty. Select items under All media and add them here.' if album else 'Nothing here yet.' }} <a href="{{ url_for('upload_media', album=album._id if album else None) }}">Upload</a></p>
       </div>
       {% endif %}
     </div>
