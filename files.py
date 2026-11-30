@@ -24,8 +24,8 @@ from core import app, db, DESCENDING
 from profanity import filter_profanity
 
 FILES_PATH = os.environ.get("FILES_PATH", "FILES/")
-MAX_FILE_BYTES = int(os.environ.get("FILES_MAX_MB", "100")) * 1024 * 1024
-QUOTA_BYTES = int(os.environ.get("FILES_QUOTA_MB", "1024")) * 1024 * 1024
+MAX_FILE_BYTES = int(os.environ.get("FILES_MAX_MB", "4096")) * 1024 * 1024
+QUOTA_BYTES = int(os.environ.get("FILES_QUOTA_MB", "20480")) * 1024 * 1024
 VISIBILITIES = ("private", "protected", "public")
 PASSWORD_ATTEMPTS, PASSWORD_WINDOW = 10, 600  # wrong passwords allowed per file and IP, per 10 minutes
 

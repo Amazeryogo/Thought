@@ -52,8 +52,9 @@
               <span class="material-symbols-outlined me-1 fs-5">upload</span>Upload
             </button>
           </form>
+          <div id="upload-panel" class="mt-3" hidden></div>
           <p class="small text-body-secondary mt-3 mb-0">
-            Up to {{ max_file|filesize }} per file. PDFs, images, audio, video, text, Office documents and archives.
+            Pick as many files as you like. Up to {{ max_file|filesize }} per file. PDFs, images, audio, video, text, Office documents and archives.
           </p>
         </div>
       </div>
@@ -148,7 +149,21 @@
   </div>
 </div>
 
+<script src="{{ url_for('static', filename='js/uploader.js') }}"></script>
 <script>
+  ThoughtUploader({
+    form: document.getElementById('upload-form'),
+    input: document.querySelector('#upload-form input[type=file]'),
+    target: 'files',
+    panel: document.getElementById('upload-panel'),
+    doneUrl: {{ url_for('files')|tojson }}, doneLabel: 'Show my files',
+    prepare: async () => {
+      const visibility = document.getElementById('up-vis').value, password = document.getElementById('up-pw').value;
+      if (visibility === 'protected' && password.length < 4) throw new Error('Protected files need a password of at least 4 characters.');
+      return {visibility, password};
+    },
+  });
+
   // Show the password box only when "Protected" is picked
   document.querySelectorAll('.vis-select').forEach(sel => {
     const field = sel.closest('form').querySelector('.pw-field');

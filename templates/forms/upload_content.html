@@ -4,12 +4,18 @@
 
 <div class="container pb-5">
     <div class="row justify-content-center">
-        <div class="col-md-6 col-lg-5">
+        <div class="col-md-8 col-lg-6">
             <div class="card">
                 <div class="card-body p-4">
                     <h2 class="mb-1">Upload to your gallery</h2>
-                    <p class="text-body-secondary small mb-4">Videos (MP4, WebM, MOV) and photos (PNG, JPG, GIF, WebP) show up in the gallery on your profile. Videos also appear in your followers' feeds.</p>
-                        <form method="post" enctype="multipart/form-data">
+                    <p class="text-body-secondary small mb-4">Videos (MP4, WebM, MOV) and photos (PNG, JPG, GIF, WebP) show up in the gallery on your profile. Videos also appear in your followers' feeds. Pick as many as you like; up to {{ max_file|filesize }} each.</p>
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between small text-body-secondary mb-1">
+                            <span>Storage</span><span>{{ used|filesize }} of {{ quota|filesize }}</span>
+                        </div>
+                        <div class="progress" style="height: 6px;"><div class="progress-bar" style="width: {{ [used / quota * 100, 100]|min }}%; background: var(--accent);"></div></div>
+                    </div>
+                        <form method="post" enctype="multipart/form-data" id="upload-form">
                             <div class="mb-3">
                                 <label for="media" class="form-label">Choose videos or photos</label>
                                 <input type="file" class="form-control" id="media" name="media[]" accept=".mp4,.webm,.mov,.m4v,.png,.jpg,.jpeg,.gif,.webp" multiple required>
@@ -27,9 +33,32 @@
                                 <span class="material-symbols-outlined">upload</span> Upload
                             </button>
                         </form>
+                        <div id="upload-panel" class="mt-3" hidden></div>
                 </div>
             </div>
         </div>
     </div>
 </div>
+<script src="{{ url_for('static', filename='js/uploader.js') }}"></script>
+<script>
+  ThoughtUploader({
+    form: document.getElementById('upload-form'),
+    input: document.getElementById('media'),
+    target: 'gallery',
+    panel: document.getElementById('upload-panel'),
+    doneUrl: '/me', doneLabel: 'Go to my profile',
+    prepare: async () => {
+      const sel = document.getElementById('album_id');
+      if (sel.value !== '__new__') return {album_id: sel.value};
+      const name = document.querySelector('[name=new_album]').value.trim();
+      if (!name) throw new Error('Give the new album a name.');
+      const r = await fetch('/api/gallery/albums', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})});
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error);
+      sel.insertBefore(new Option(name, d.id), sel.lastElementChild);  // reuse it if the batch is retried
+      sel.value = d.id; document.getElementById('newAlbumWrap').hidden = true;
+      return {album_id: d.id};
+    },
+  });
+</script>
 {% endblock %}

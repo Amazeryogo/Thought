@@ -2,31 +2,31 @@ document.addEventListener("DOMContentLoaded", function () {
     // 1. Follow Toggle Logic
     const followIcon = document.getElementById("followToggle");
     if (followIcon) {
+        let busy = false;  // ignore taps while a request is in flight, or a double tap toggles twice
         followIcon.addEventListener("click", function () {
+            if (busy) return;
+            busy = true;
+            followIcon.style.opacity = "0.5";
             const username = followIcon.dataset.username;
 
             fetch(`/follow/${username}`, { method: "POST" })
                 .then(res => res.json())
                 .then(data => {
                     if (data.success) {
+                        const requested = data.action === 'requested';
                         followIcon.dataset.following = data.is_following;
-                        if (data.action === 'requested') {
-                            followIcon.textContent = "hour_glass";
-                        } else if (data.action === 'request cancelled') {
-                            followIcon.textContent = "person_add";
-                        } else {
-                            followIcon.textContent = data.is_following ? "person_remove" : "person_add";
-                        }
+                        followIcon.dataset.requested = requested;
+                        followIcon.textContent = data.is_following ? "person_remove" : requested ? "hourglass_top" : "person_add";
+                        followIcon.title = data.is_following ? "Unfollow" : requested ? "Cancel follow request" : "Follow";
+                        // Only this profile's follower count changes. following_count in the
+                        // response is the viewer's own, so it must not touch this page.
                         document.getElementById("followerCount").textContent = data.follower_count;
-                        const followingCountEl = document.getElementById("followingCount");
-                        if (followingCountEl && data.following_count !== undefined) {
-                            followingCountEl.textContent = data.following_count;
-                        }
                     } else {
                         alert(data.message || "Action failed");
                     }
                 })
-                .catch(() => alert("Something went wrong."));
+                .catch(() => alert("Something went wrong."))
+                .finally(() => { busy = false; followIcon.style.opacity = ""; });
         });
     }
     // 2. Gallery Modal Logic

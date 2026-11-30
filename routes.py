@@ -450,6 +450,9 @@ def upload_content():
         user_folder = gallery_dir(current_user._id)
         os.makedirs(user_folder, exist_ok=True)
         saved_files = []
+        if uploads.gallery_used(current_user._id) >= uploads.GALLERY_QUOTA_BYTES:
+            flash("Your gallery storage is full. Delete something to make room.", "danger")
+            return redirect(request.url)
         for file in files:
             if file and allowed_file(file.filename):
                 # Prefix so two uploads called video.mp4 don't overwrite each other
@@ -470,7 +473,9 @@ def upload_content():
         return redirect("/me")
 
     return render_template("forms/upload_content.html", albums=user_albums(current_user._id),
-                           selected_album=request.args.get("album"))
+                           selected_album=request.args.get("album"),
+                           used=uploads.gallery_used(current_user._id), quota=uploads.GALLERY_QUOTA_BYTES,
+                           max_file=uploads.GALLERY_MAX_BYTES)
 
 
 @app.route("/image/<userid>/<imageuid>", methods=["GET", "POST"])
@@ -2068,3 +2073,6 @@ from communities import can_view_group_id, groups_user_can_post_in
 # Stories (24 hours) and gallery albums
 from gallery import (media_with_albums, user_albums, album_from_form, add_to_album,
                      stories_bar, has_active_story)
+
+# Chunked, resumable uploads for the gallery and Files page
+import uploads

@@ -20,3 +20,19 @@
                 });
             });
         }
+
+// Videos load their first frame only when they come near the screen, so a
+// gallery with hundreds of videos doesn't fetch them all at once.
+(function () {
+    const load = v => { v.preload = 'metadata'; v.src = v.dataset.lazySrc; delete v.dataset.lazySrc; };
+    function watch(root) {
+        const videos = (root || document).querySelectorAll('video[data-lazy-src]');
+        if (!('IntersectionObserver' in window)) { videos.forEach(load); return; }
+        const io = new IntersectionObserver(entries => entries.forEach(e => {
+            if (e.isIntersecting) { load(e.target); io.unobserve(e.target); }
+        }), {rootMargin: '300px'});
+        videos.forEach(v => io.observe(v));
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => watch());
+    else watch();
+})();

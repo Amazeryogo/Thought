@@ -10,6 +10,10 @@ services:
       - QUIZ_API_BASE
       - QUIZ_API_KEY
       - QUIZ_MODEL
+      - GALLERY_QUOTA_MB
+      - GALLERY_MAX_MB
+      - FILES_QUOTA_MB
+      - FILES_MAX_MB
       - MAIL_SERVER
       - MAIL_PORT
       - MAIL_USE_SSL

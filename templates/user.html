@@ -59,15 +59,8 @@
                               style="cursor: pointer;"
                               data-username="{{ user.username }}"
                               data-following="{{ 'true' if current_user._id in user.followers else 'false' }}"
-                              data-requested="{{ 'true' if current_user._id in user.follow_requests else 'false' }}">
-                            {% if current_user._id in user.followers %}
-                                person_remove
-                            {% elif current_user._id in user.follow_requests %}
-                                hour_glass
-                            {% else %}
-                                person_add
-                            {% endif %}
-                        </span>
+                              data-requested="{{ 'true' if current_user._id in user.follow_requests else 'false' }}"
+                              title="{{ 'Unfollow' if current_user._id in user.followers else 'Cancel follow request' if current_user._id in user.follow_requests else 'Follow' }}">{% if current_user._id in user.followers %}person_remove{% elif current_user._id in user.follow_requests %}hourglass_top{% else %}person_add{% endif %}</span>
                     {% else %}
                                                 <div class="d-flex gap-3 text-muted small">
                             <span>Posts: {{ stats.total_posts }}</span>

@@ -23,4 +23,5 @@ for i in {1..10}; do
     sleep 1
 done
 
-exec gunicorn -w 4 -b 0.0.0.0:"$PORT" --timeout 600 app:app
+# Threads keep the site responsive while several big uploads are streaming in
+exec gunicorn -w 4 --threads 8 -b 0.0.0.0:"$PORT" --timeout 600 app:app

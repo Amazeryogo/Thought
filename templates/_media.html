@@ -4,7 +4,7 @@
   {% for v in videos %}
   <figure class="video-tile mb-0" data-albums="{{ (v.albums or [])|join(' ') }}">
     <div class="position-relative">
-      <video controls playsinline preload="metadata" src="{{ url_for('render_image', userid=v.user_id, imageuid=v.name) }}#t=0.1"></video>
+      <video controls playsinline preload="none" data-lazy-src="{{ url_for('render_image', userid=v.user_id, imageuid=v.name) }}#t=0.1"></video>
       {% if owner %}
       <form action="{{ url_for('delete_image', image_name=v.name) }}" method="POST" class="tile-delete">
         <button type="submit" class="btn btn-sm btn-dark rounded-circle p-0" title="Delete video" onclick="return confirm('Delete this video?')">

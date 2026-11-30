@@ -68,7 +68,7 @@
           <label class="manage-tile">
             <input type="checkbox" class="form-check-input pick" name="items" value="{{ i.name }}">
             {% if i.kind == 'video' %}
-            <video src="{{ url_for('render_image', userid=current_user._id, imageuid=i.name) }}#t=0.1" preload="metadata" muted></video>
+            <video data-lazy-src="{{ url_for('render_image', userid=current_user._id, imageuid=i.name) }}#t=0.1" preload="none" muted></video>
             <span class="kind material-symbols-outlined">movie</span>
             {% else %}
             <img src="{{ url_for('render_image', userid=current_user._id, imageuid=i.name) }}" alt="" loading="lazy">
