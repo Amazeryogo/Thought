@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap-wide">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+      <a href="/{{ owner.username }}" class="small text-body-secondary text-decoration-none d-inline-flex align-items-center gap-1">
+        <span class="material-symbols-outlined fs-6">arrow_back</span>{{ owner.display_name or owner.username }}
+      </a>
+      <h1 class="h3 mb-0">{{ 'Your gallery' if is_me else (owner.display_name or owner.username) ~ "'s gallery" }}</h1>
+      <div class="small text-body-secondary">{{ n_videos }} video{{ 's' if n_videos != 1 }} · {{ n_photos }} photo{{ 's' if n_photos != 1 }}</div>
+    </div>
+    {% if is_me %}
+    <div class="d-flex gap-2">
+      <a href="{{ url_for('gallery_manage') }}" class="btn btn-outline-dark rounded-pill btn-sm">Manage</a>
+      <a href="/upload" class="btn btn-dark btn-plus" title="Add videos or photos" aria-label="Add videos or photos"><span class="material-symbols-outlined">add</span></a>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if items %}
+  <div class="d-flex flex-wrap gap-2 mb-3" id="gv-filters">
+    <div class="btn-group btn-group-sm" role="group" aria-label="Type">
+      <button type="button" class="btn btn-dark" data-kind="">All</button>
+      {% if n_videos %}<button type="button" class="btn btn-outline-dark" data-kind="video">Videos</button>{% endif %}
+      {% if n_photos %}<button type="button" class="btn btn-outline-dark" data-kind="image">Photos</button>{% endif %}
+    </div>
+    {% if albums %}
+    <div class="media-strip album-chips flex-grow-1 mb-0">
+      <button type="button" class="btn btn-sm btn-dark rounded-pill" data-album="">All albums</button>
+      {% for a in albums %}<button type="button" class="btn btn-sm btn-outline-dark rounded-pill" data-album="{{ a._id }}" title="{{ a.description }}">{{ a.name }} · {{ a.count }}</button>{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="gv-grid" id="gv-grid">
+    {% for i in items %}
+    {% set src = url_for('render_image', userid=owner._id, imageuid=i.name) %}
+    <button type="button" class="gv-tile" data-kind="{{ i.kind }}" data-src="{{ src }}" data-albums="{{ (i.albums or [])|join(' ') }}"
+            aria-label="Open {{ 'video' if i.kind == 'video' else 'photo' }}">
+      {% if i.kind == 'video' %}
+      <video data-lazy-src="{{ src }}#t=0.1" preload="none" muted playsinline></video>
+      <span class="gv-badge material-symbols-outlined">play_arrow</span>
+      {% else %}
+      <img src="{{ src }}" alt="" loading="lazy">
+      {% endif %}
+    </button>
+    {% endfor %}
+  </div>
+  <p class="text-body-secondary small mt-3 d-none" id="gv-empty">Nothing here with these filters.</p>
+  {% else %}
+  <p class="text-body-secondary">No photos or videos yet.</p>
+  {% endif %}
+</div>
+
+<div class="gv-viewer" id="gv-viewer" hidden role="dialog" aria-modal="true" aria-label="Gallery viewer">
+  <div class="gv-top">
+    <span id="gv-count"></span>
+    <button type="button" class="gv-btn" id="gv-close" aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+  </div>
+  <button type="button" class="gv-btn gv-prev" id="gv-prev" aria-label="Previous"><span class="material-symbols-outlined">chevron_left</span></button>
+  <div class="gv-stage" id="gv-stage"></div>
+  <button type="button" class="gv-btn gv-next" id="gv-next" aria-label="Next"><span class="material-symbols-outlined">chevron_right</span></button>
+</div>
+
+<style>
+  .gv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+  @media (max-width: 575.98px) { .gv-grid { grid-template-columns: repeat(3, 1fr); gap: 3px; } }
+  .gv-tile { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: .6rem; overflow: hidden; background: #111; cursor: zoom-in; }
+  .gv-tile img, .gv-tile video { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s ease; pointer-events: none; }
+  .gv-tile:hover img, .gv-tile:hover video { transform: scale(1.04); }
+  .gv-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .gv-badge { position: absolute; right: 6px; top: 6px; color: #fff; background: rgba(0,0,0,.55); border-radius: 50%; font-size: 18px; padding: 2px; }
+  .gv-viewer { position: fixed; inset: 0; z-index: 2000; background: #000; display: flex; align-items: center; justify-content: center; touch-action: pan-y; }
+  .gv-viewer[hidden] { display: none; }
+  .gv-stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 3.5rem 4rem; }
+  .gv-stage img, .gv-stage video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: .4rem; }
+  .gv-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: .6rem 1rem; color: rgba(255,255,255,.8); font-size: .9rem; z-index: 1; }
+  .gv-btn { background: rgba(255,255,255,.1); color: #fff; border: 0; border-radius: 50%; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .gv-btn:hover { background: rgba(255,255,255,.2); }
+  .gv-prev, .gv-next { position: absolute; top: 50%; transform: translateY(-50%); z-index: 1; }
+  .gv-prev { left: 1rem; } .gv-next { right: 1rem; }
+  @media (max-width: 575.98px) { .gv-stage { padding: 3.5rem .25rem; } .gv-prev, .gv-next { display: none; } }
+</style>
+
+<script>
+(() => {
+  const grid = document.getElementById('gv-grid');
+  if (!grid) return;
+  const tiles = [...grid.children], viewer = document.getElementById('gv-viewer'), stage = document.getElementById('gv-stage');
+  let kind = '', album = '', list = [], at = 0;
+
+  // Filters: type and album together
+  function applyFilters() {
+    let shown = 0;
+    tiles.forEach(t => {
+      const show = (!kind || t.dataset.kind === kind) && (!album || t.dataset.albums.split(' ').includes(album));
+      t.hidden = !show; shown += show;
+    });
+    document.getElementById('gv-empty').classList.toggle('d-none', shown > 0);
+  }
+  function pick(selector, attr, set) {
+    document.querySelectorAll(selector).forEach(b => b.addEventListener('click', () => {
+      document.querySelectorAll(selector).forEach(o => {
+        o.classList.toggle('btn-dark', o === b); o.classList.toggle('btn-outline-dark', o !== b);
+      });
+      set(b.dataset[attr]); applyFilters();
+    }));
+  }
+  pick('#gv-filters [data-kind]', 'kind', v => kind = v);
+  pick('#gv-filters [data-album]', 'album', v => album = v);
+
+  // Full-screen viewer: moves through whatever the filters show
+  function show(i) {
+    at = (i + list.length) % list.length;
+    const t = list[at];
+    stage.innerHTML = '';
+    const el = document.createElement(t.dataset.kind === 'video' ? 'video' : 'img');
+    el.src = t.dataset.src;
+    if (el.tagName === 'VIDEO') { el.controls = true; el.autoplay = true; el.playsInline = true; }
+    stage.append(el);
+    document.getElementById('gv-count').textContent = `${at + 1} / ${list.length}`;
+    const next = list[(at + 1) % list.length];  // warm up the next photo
+    if (next && next.dataset.kind === 'image') new Image().src = next.dataset.src;
+  }
+  function open(tile) {
+    list = tiles.filter(t => !t.hidden);
+    viewer.hidden = false; document.body.style.overflow = 'hidden';
+    show(list.indexOf(tile));
+    document.getElementById('gv-close').focus();
+  }
+  function close() {
+    viewer.hidden = true; stage.innerHTML = ''; document.body.style.overflow = '';
+    list[at]?.focus();
+  }
+  tiles.forEach(t => t.addEventListener('click', () => open(t)));
+  document.getElementById('gv-close').addEventListener('click', close);
+  document.getElementById('gv-prev').addEventListener('click', () => show(at - 1));
+  document.getElementById('gv-next').addEventListener('click', () => show(at + 1));
+  viewer.addEventListener('click', e => { if (e.target === viewer || e.target === stage) close(); });
+  document.addEventListener('keydown', e => {
+    if (viewer.hidden) return;
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowLeft') show(at - 1);
+    else if (e.key === 'ArrowRight') show(at + 1);
+  });
+  // Swipe left/right on phones
+  let x0 = null;
+  viewer.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, {passive: true});
+  viewer.addEventListener('touchend', e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 50) show(at + (dx < 0 ? 1 : -1));
+  });
+})();
+</script>
+{% endblock %}

@@ -37,7 +37,7 @@
     }
 
     window.ThoughtUploader = function (opts) {
-        const {form, input, target, panel, prepare, doneUrl, doneLabel} = opts;
+        const {form, input, target, panel, prepare, doneUrl, doneLabel, startData} = opts;
         let jobs = [], running = false, cancelled = false, started = 0, extra = {};
 
         panel.innerHTML = `
@@ -90,7 +90,7 @@
             while (!cancelled) {
                 try {
                     if (!job.id) {
-                        const r = await api('POST', '/api/uploads/start', {target, name: job.file.name, size: job.file.size});
+                        const r = await api('POST', '/api/uploads/start', Object.assign({target, name: job.file.name, size: job.file.size}, startData || {}));
                         if (!r.data.ok) return setState(job, 'failed', r.data.error || 'Could not start');
                         job.id = r.data.id; job.chunk = r.data.chunk_size; job.done = 0;
                     }

@@ -6,11 +6,12 @@
 
   {% if 'upload_files' in my_perms %}
   <div class="card mb-3"><div class="card-body p-4">
-    <form action="{{ url_for('group_files_upload', group_id=group._id) }}" method="POST" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-center">
+    <form action="{{ url_for('group_files_upload', group_id=group._id) }}" method="POST" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-center" id="upload-form">
       <input type="file" name="files" class="form-control flex-grow-1" style="max-width: 100%; width: auto;" multiple required>
       <button class="btn btn-dark rounded-pill px-3">Upload</button>
     </form>
-    <div class="small text-body-secondary mt-2">Up to {{ max_file|filesize }} per file. {{ used|filesize }} of {{ quota|filesize }} used by this community.</div>
+    <div id="upload-panel" class="mt-3" hidden></div>
+    <div class="small text-body-secondary mt-2">Pick as many files as you like, up to {{ max_file|filesize }} each. {{ used|filesize }} of {{ quota|filesize }} used by this community.</div>
   </div></div>
   {% endif %}
 
@@ -36,4 +37,17 @@
     </div>
   </div>
 </div>
+{% if 'upload_files' in my_perms %}
+<script src="{{ url_for('static', filename='js/uploader.js') }}"></script>
+<script>
+  ThoughtUploader({
+    form: document.getElementById('upload-form'),
+    input: document.querySelector('#upload-form input[type=file]'),
+    target: 'group', startData: {group_id: {{ group._id|tojson }}},
+    panel: document.getElementById('upload-panel'),
+    doneUrl: {{ url_for('group_files', group_id=group._id)|tojson }}, doneLabel: 'Show files',
+    prepare: async () => ({}),
+  });
+</script>
+{% endif %}
 {% endblock %}

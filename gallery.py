@@ -26,7 +26,8 @@ from routes import (gallery_dir, gallery_media, can_see_gallery, allowed_file,
                     IMAGE_EXTENSIONS, VIDEO_EXTENSIONS)
 
 STORY_SECONDS = 24 * 3600
-STORY_MAX_BYTES = int(os.environ.get("STORY_MAX_MB", "100")) * 1024 * 1024
+STORY_MAX_BYTES = int(os.environ.get("STORY_MAX_MB", "1024")) * 1024 * 1024
+STORY_MAX_ACTIVE = 50  # live stories per person
 CAPTION_MAX = 200
 
 
@@ -109,6 +110,22 @@ def gallery_manage():
         shown = items
     return render_template("gallery/manage.html", items=shown, albums=albums, current=current,
                            total=len(items), unsorted=len([i for i in items if not i["albums"]]))
+
+
+@app.route("/gallery/<username>")
+@login_required
+def gallery_view(username):
+    """Anyone's whole gallery as a grid, with a full-screen viewer."""
+    owner = User.get_by_username(username)
+    if not owner or not can_see_gallery(owner._id):
+        abort(404)
+    videos, images, albums = media_with_albums(owner._id)
+    items = sorted(videos + images, key=lambda i: i["mtime"], reverse=True)
+    for i in items:
+        i["kind"] = "video" if i["name"].rsplit(".", 1)[1].lower() in VIDEO_EXTENSIONS else "image"
+    return render_template("gallery/view.html", owner=owner, items=items, n_videos=len(videos),
+                           n_photos=len(images), albums=[a for a in albums if a["count"]],
+                           is_me=owner._id == current_user._id)
 
 
 @app.route("/gallery/albums/new", methods=["POST"])
@@ -250,6 +267,19 @@ def inject_story_helpers():
     return dict(has_active_story=has_active_story)
 
 
+def publish_story(sid, ext, caption):
+    """Record a story whose file is already at _story_dir(me)/<sid>.<ext>."""
+    caption = caption.strip()[:CAPTION_MAX]
+    now = time.time()
+    db.storiesdb.insert_one({"_id": sid, "user_id": current_user._id, "file": f"{sid}.{ext}",
+                             "kind": "video" if ext in VIDEO_EXTENSIONS else "image",
+                             "caption": filter_profanity(caption), "created": now,
+                             "expires": now + STORY_SECONDS, "viewers": []})
+    if caption:
+        auto_flag("story", sid, current_user._id, caption, url_for("story_view", username=current_user.username))
+    flash("Your story is up for the next 24 hours.", "success")
+
+
 @app.route("/stories/new", methods=["GET", "POST"])
 @login_required
 def story_new():
@@ -275,16 +305,9 @@ def story_new():
             os.remove(path)
             flash(f"Stories can be up to {STORY_MAX_BYTES // (1024 * 1024)} MB.", "warning")
             return redirect(url_for("story_new"))
-        now = time.time()
-        db.storiesdb.insert_one({"_id": sid, "user_id": current_user._id, "file": f"{sid}.{ext}",
-                                 "kind": "video" if ext in VIDEO_EXTENSIONS else "image",
-                                 "caption": filter_profanity(caption), "created": now,
-                                 "expires": now + STORY_SECONDS, "viewers": []})
-        if caption:
-            auto_flag("story", sid, current_user._id, caption, url_for("story_view", username=current_user.username))
-        flash("Your story is up for the next 24 hours.", "success")
+        publish_story(sid, ext, caption)
         return redirect(url_for("story_view", username=current_user.username))
-    return render_template("stories/new.html", albums=user_albums(current_user._id))
+    return render_template("stories/new.html", albums=user_albums(current_user._id), max_file=STORY_MAX_BYTES)
 
 
 @app.route("/stories/<username>")

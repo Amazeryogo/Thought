@@ -99,16 +99,21 @@
                     <div class="card-body">
                         <div class="d-flex align-items-center justify-content-between mb-2">
                             <h2 class="h5 mb-0">Gallery</h2>
-                            {% if is_me %}
                             <div class="d-flex gap-2">
+                                {% if videos or non_videos %}
+                                <a href="{{ url_for('gallery_view', username=user.username) }}" class="btn btn-outline-dark btn-plus" title="Open the whole gallery" aria-label="Open the whole gallery">
+                                    <span class="material-symbols-outlined">open_in_full</span>
+                                </a>
+                                {% endif %}
+                            {% if is_me %}
                                 <a href="{{ url_for('gallery_manage') }}" class="btn btn-outline-dark btn-plus" title="Manage albums" aria-label="Manage albums">
                                     <span class="material-symbols-outlined">photo_library</span>
                                 </a>
                                 <a href="/upload" class="btn btn-dark btn-plus" title="Add videos or photos" aria-label="Add videos or photos">
                                     <span class="material-symbols-outlined">add</span>
                                 </a>
-                            </div>
                             {% endif %}
+                            </div>
                         </div>
                         {% if albums %}
                         <div class="media-strip album-chips mb-3">

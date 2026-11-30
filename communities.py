@@ -37,7 +37,7 @@ GROUP_PERMS = {
 }
 DEFAULT_MEMBER_PERMS = ["post", "chat", "upload_files"]
 VISIBILITIES = {"public": "Public", "invite": "Invite only"}
-GROUP_FILES_QUOTA = int(os.environ.get("GROUP_FILES_QUOTA_MB", "2048")) * 1024 * 1024
+GROUP_FILES_QUOTA = int(os.environ.get("GROUP_FILES_QUOTA_MB", "20480")) * 1024 * 1024
 CHAT_MAX = 1000
 
 
