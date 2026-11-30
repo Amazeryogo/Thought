@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  <a href="{{ url_for('post_view', post_id=post._id) }}" class="small d-inline-flex align-items-center gap-1 mb-2"><span class="material-symbols-outlined fs-6">arrow_back</span>Back to the post</a>
+  <h1 class="h3 mb-1">{{ post.title }}</h1>
+  <p class="text-body-secondary small mb-4">Every reply, sorted by what it does. A reply's weight goes up with support and evidence under it, and down with challenges.</p>
+
+  <div class="argmap">
+    {% for label, kind, rows in sections if rows %}
+    <section class="mb-4">
+      <h2 class="h6 d-flex align-items-center gap-1 mb-2"><span class="material-symbols-outlined fs-5">{{ reply_kinds[kind][1] }}</span>{{ label }}</h2>
+      {% for c, depth in rows %}
+      <div class="arg-node kind-{{ c.kind }}-box" style="margin-left: {{ depth * 1.25 }}rem;">
+        <div class="d-flex align-items-center gap-2 small mb-1">
+          <img class="avatar" src="{{ User.avatar(c.username) }}" alt="" style="width: 20px; height: 20px;">
+          <strong>{{ c.username }}</strong>
+          {% if c.kind != 'comment' %}<span class="badge rounded-pill text-bg-light border fw-normal">{{ reply_kinds[c.kind][0] }}</span>{% endif %}
+          <span class="ms-auto text-body-secondary" title="Weight">{{ score[c._id] }}</span>
+        </div>
+        <div class="small text-break">{{ c.content }}</div>
+      </div>
+      {% endfor %}
+    </section>
+    {% else %}
+    <p class="text-body-secondary">No replies yet.</p>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

@@ -43,9 +43,25 @@ A private notebook. Link notes with `[[Note title]]`; each note lists the notes 
 * Replies are typed: comment, supports, challenges, question or evidence.
 * Posts can carry a confidence (how sure you are), quote another post, or be sent to someone in a DM.
 * Each post shows related thoughts, and search ranks posts by what they're about rather than exact words.
+* An argument map lays out every reply under a post as for, against, questions and other, and the post shows its strongest support and strongest challenge.
 
 ### 10) Issues and pull requests
 Each repository has issues and pull requests with comments. Pull requests show their commits and diff, and the owner can merge them (fast-forward or a real merge commit) when there are no conflicts.
+
+### 11) Two-factor login
+Turn it on in Settings with any authenticator app (scan the QR code). Signing in then needs a 6-digit code as well as the password. You get 10 one-time recovery codes in case you lose your phone, and moderators who can ban users can also turn it off for an account.
+
+### 12) Feeds and the app
+* Public profiles, public communities and hashtags have Atom feeds (look for the feed icon), plus `/feeds/everyone.atom`.
+* Thought can be installed to a phone's home screen or as a desktop app. It shows an offline page when the server can't be reached, and can send notifications for replies, follows and messages (turn them on per device in Settings). Notifications need HTTPS, e.g. through a Cloudflare Tunnel.
+
+### 13) Running the server
+Accounts with the **Run the server** privilege (the moderation team account has it) get a **Server** page:
+* **Health:** disk space, memory, CPU temperature, load, process memory and how much each kind of data takes up.
+* **Backups:** a backup every night at `BACKUP_HOUR` (default 3), keeping the last `BACKUP_KEEP` (default 7) in `BACKUP_PATH` (default `backups/`). Photos and files that didn't change are shared between backups, so each one only adds what's new. You can back up now, download the database as a zip, or restore a backup; restoring saves the current data as a backup first. `BACKUPS=0` turns the nightly backup off.
+* **Sign-ups:** open, invite-only (make invite links with a number of uses and an expiry), approval (an admin approves each new account), or closed. `SIGNUP_MODE` sets the starting mode.
+
+Journal notes also resurface on the Journal page: notes from this day in earlier years, an old note to revisit, and notes that aren't linked to anything yet.
 
 ### Email
 Password resets and "email me my data" need SMTP settings: `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_DEFAULT_SENDER` (and `MAIL_USE_SSL=true` for port 465). Set `PUBLIC_URL` so emailed links use your public address. Without mail settings, reset links are written to the server log.

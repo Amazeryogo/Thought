@@ -1007,11 +1007,38 @@ static long long num_arg(const V *req, const char *k) {
     return isnum(v) ? (long long)numval(v) : 0;
 }
 
+static int save_to(const char *dir);
+static void save_all(void);
+static int load_dir(const char *dir, int strict);
+
 /* Run one request under the lock; the JSON answer goes to out. raw/rawn is the request line, for the WAL. */
 static void process(V *req, const char *raw, size_t rawn, int log_wal, B *out) {
     V *cmdv = oget(req, "cmd"), *colv = oget(req, "col");
     const char *cmd = cmdv && cmdv->t == VS ? cmdv->s.p : "";
     if (!strcmp(cmd, "ping")) { bs(out, "{\"status\": \"pong\"}"); return; }
+    if (!strcmp(cmd, "stats")) {
+        bs(out, "{\"collections\": {");
+        for (size_t i = 0; i < ncols; i++) {
+            char t[32]; snprintf(t, sizeof t, "%zu", cols[i]->n);
+            if (i) bs(out, ", ");
+            jstr(out, cols[i]->name, strlen(cols[i]->name)); bs(out, ": "); bs(out, t);
+        }
+        bs(out, "}}");
+        return;
+    }
+    if (!strcmp(cmd, "snapshot") || !strcmp(cmd, "restore")) {
+        V *dir = oget(req, "dir");
+        if (!dir || dir->t != VS || !dir->s.n || strstr(dir->s.p, "..")) { reply_err(out, "Bad folder"); return; }
+        if (cmd[0] == 's') {
+            if (save_to(dir->s.p) < 0) { reply_err(out, "Could not write the snapshot"); return; }
+        } else {
+            if (load_dir(dir->s.p, 1) < 0) { reply_err(out, "Could not read the snapshot"); return; }
+            save_all();
+            logf_("Restored from %s", dir->s.p);
+        }
+        bs(out, "{\"ok\": true}");
+        return;
+    }
     if (!colv || colv->t != VS || !colv->s.n) { reply_err(out, "No collection specified"); return; }
     if (!valid_name(colv->s.p)) { reply_err(out, "Invalid collection name"); return; }
     Col *c = col_get(colv->s.p);
@@ -1080,11 +1107,13 @@ static void process(V *req, const char *raw, size_t rawn, int log_wal, B *out) {
 
 /* ------------------------------------------------------------ persistence */
 
-static void save_all(void) {
+static int save_to(const char *dir) {
     char path[4096], tmp[4200];
+    int bad = 0;
+    mkdir(dir, 0755);
     for (size_t i = 0; i < ncols; i++) {
         Col *c = cols[i];
-        snprintf(path, sizeof path, "%s/%s.json", dbdir, c->name);
+        snprintf(path, sizeof path, "%s/%s.json", dir, c->name);
         snprintf(tmp, sizeof tmp, "%s.tmp", path);
         B b = {0};
         bc(&b, '[');
@@ -1097,11 +1126,24 @@ static void save_all(void) {
             if (w <= 0) ok = 0; else off += (size_t)w;
         }
         if (fd >= 0) { if (ok) fsync(fd); close(fd); }
-        if (ok && rename(tmp, path) == 0) {} else logf_("Error saving %s: %s", c->name, strerror(errno));
+        if (!ok || rename(tmp, path) != 0) { logf_("Error saving %s: %s", c->name, strerror(errno)); bad = 1; }
         free(b.p);
     }
-    int fd = open(walpath, O_WRONLY | O_TRUNC);
-    if (fd >= 0) close(fd);
+    return bad ? -1 : 0;
+}
+
+static void save_all(void) {
+    if (save_to(dbdir) == 0) {
+        int fd = open(walpath, O_WRONLY | O_TRUNC);
+        if (fd >= 0) close(fd);
+    }
+}
+
+static void col_clear(Col *c) {
+    for (size_t i = 0; i < c->n; i++) vfree(c->docs[i]);
+    c->n = 0;
+    for (size_t i = 0; i < c->idcap; i++) if (c->ids[i].k && c->ids[i].k != (char *)1) free(c->ids[i].k);
+    free(c->ids); c->ids = NULL; c->idcap = c->idn = 0;
 }
 
 static char *slurp(const char *path, size_t *n) {
@@ -1114,32 +1156,52 @@ static char *slurp(const char *path, size_t *n) {
     return b.p ? b.p : strdup("");
 }
 
-static void load_all(void) {
-    DIR *d = opendir(dbdir);
-    if (!d) return;
+/* Load every collection file in dir. With strict set, nothing changes unless every file reads cleanly,
+   and collections missing from dir are emptied. */
+static int load_dir(const char *dir, int strict) {
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    char **names = NULL; V **arrs = NULL; size_t n = 0; int bad = 0;
     struct dirent *e;
     while ((e = readdir(d))) {
         size_t len = strlen(e->d_name);
         if (len <= 5 || strcmp(e->d_name + len - 5, ".json")) continue;
         char name[256]; snprintf(name, sizeof name, "%.*s", (int)(len - 5), e->d_name);
         if (!valid_name(name)) continue;
-        char path[4096]; snprintf(path, sizeof path, "%s/%s", dbdir, e->d_name);
-        size_t n; char *text = slurp(path, &n);
-        Col *c = col_get(name);
-        if (!text || !n) { free(text); continue; }
-        const char *err; V *arr = parse(text, n, &err);
+        char path[4096]; snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        size_t sz; char *text = slurp(path, &sz);
+        V *arr = NULL; const char *err = "unreadable";
+        if (text && !sz) arr = vnew(VA);
+        else if (text) arr = parse(text, sz, &err);
         free(text);
-        if (!arr || arr->t != VA) { logf_("Error loading %s: %s", e->d_name, err ? err : "not a list"); vfree(arr); continue; }
-        for (size_t i = 0; i < arr->a.n; i++) {
-            V *doc = arr->a.p[i];
+        if (!arr || arr->t != VA) { logf_("Error loading %s: %s", path, err ? err : "not a list"); vfree(arr); bad = 1; continue; }
+        names = xrealloc(names, sizeof(char *) * (n + 1)); arrs = xrealloc(arrs, sizeof(V *) * (n + 1));
+        names[n] = strdup(name); arrs[n++] = arr;
+    }
+    closedir(d);
+    if (strict && bad) {
+        for (size_t i = 0; i < n; i++) { free(names[i]); vfree(arrs[i]); }
+        free(names); free(arrs);
+        return -1;
+    }
+    if (strict) for (size_t i = 0; i < ncols; i++) col_clear(cols[i]);
+    for (size_t k = 0; k < n; k++) {
+        Col *c = col_get(names[k]);
+        if (strict) col_clear(c);
+        for (size_t i = 0; i < arrs[k]->a.n; i++) {
+            V *doc = arrs[k]->a.p[i];
             if (doc->t != VO) { vfree(doc); continue; }
             col_append(c, doc);
         }
-        free(arr->a.p); free(arr);
-        logf_("Loaded %s: %zu documents", name, c->n);
+        free(arrs[k]->a.p); free(arrs[k]);
+        logf_("Loaded %s: %zu documents", names[k], c->n);
+        free(names[k]);
     }
-    closedir(d);
+    free(names); free(arrs);
+    return 0;
 }
+
+static void load_all(void) { load_dir(dbdir, 0); }
 
 static void replay_wal(void) {
     size_t n; char *text = slurp(walpath, &n);

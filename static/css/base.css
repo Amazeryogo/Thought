@@ -208,6 +208,12 @@ pre.code-block { background: #1d1d1d; color: #e8e8e8; border-radius: .75rem; }
 .kind-challenge { border-color: #b4532a !important; color: #b4532a !important; }
 .kind-question { border-color: #3a6ea5 !important; color: #3a6ea5 !important; }
 .kind-evidence { border-color: #7b5ea7 !important; color: #7b5ea7 !important; }
+.kind-support-box { border-left: 3px solid #2f7d4f !important; }
+.kind-challenge-box { border-left: 3px solid #b4532a !important; }
+.kind-question-box { border-left: 3px solid #3a6ea5 !important; }
+.kind-evidence-box { border-left: 3px solid #7b5ea7 !important; }
+.kind-comment-box { border-left: 3px solid var(--bs-border-color) !important; }
+.arg-node { background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: .75rem; padding: .6rem .8rem; margin-bottom: .5rem; }
 .quote-card:hover { background: var(--bs-tertiary-bg); }
 .wikilink { text-decoration: underline dotted; }
 .wikilink.missing { color: var(--bs-secondary-color); }

@@ -1,7 +1,8 @@
 import html
+import random
 import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
 from flask import render_template, request, redirect, url_for, flash, abort
@@ -52,6 +53,28 @@ def render_note(body):
     return Markup(LINK.sub(link, str(md.render(body))))
 
 
+def resurface(notes, today=None):
+    today = today or date.today()
+    if len(notes) < 2:
+        return None
+    titles = {n["title"].strip().lower() for n in notes}
+    linked_to = set()
+    for n in notes:
+        linked_to |= links_in(n.get("body")) & titles
+    created = lambda n: n.get("created") if isinstance(n.get("created"), datetime) else datetime.now()
+    on_day = [n for n in notes if created(n).month == today.month and created(n).day == today.day
+              and created(n).year < today.year]
+    lonely = sorted((n for n in notes if not (links_in(n.get("body")) & titles)
+                     and n["title"].strip().lower() not in linked_to),
+                    key=lambda n: n.get("updated") or datetime.min)[:3]
+    month_ago = datetime.combine(today, datetime.min.time()) - timedelta(days=30)
+    old = [n for n in notes if (n.get("updated") or datetime.now()) < month_ago]
+    pick = random.Random(f"{today}{current_user._id}").choice(old) if old else None
+    if not (on_day or lonely or pick):
+        return None
+    return {"on_day": on_day, "lonely": lonely, "pick": pick, "now": today.year}
+
+
 def _form():
     return (request.form.get("title") or "").strip()[:TITLE_MAX], (request.form.get("body") or "")[:BODY_MAX]
 
@@ -76,7 +99,8 @@ def journal():
         pattern = re.compile(re.escape(q), re.I)
         query["$or"] = [{"title": pattern}, {"body": pattern}]
     notes = list(db.journaldb.find(query).sort("updated", DESCENDING))
-    return render_template("journal/list.html", notes=notes, q=q, title="Journal")
+    return render_template("journal/list.html", notes=notes, q=q, title="Journal",
+                           resurface=None if q else resurface(notes))
 
 
 @app.route("/journal/new", methods=["GET", "POST"])

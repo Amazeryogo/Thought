@@ -18,3 +18,4 @@ docker-compose.override.yml
 .DS_Store
 native/thoughtdb
 thought/_fast.so
+backups/

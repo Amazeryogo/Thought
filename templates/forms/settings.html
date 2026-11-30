@@ -39,6 +39,27 @@
 
                     <hr class="my-4">
 
+                    <div>
+                        <h6 class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-5">verified_user</span>Two-factor login</h6>
+                        {% if twofa_on %}
+                        <p class="small mb-2" style="color: var(--ok);">On.</p>
+                        {% else %}
+                        <p class="small text-body-secondary mb-2">Ask for a code from your phone when you sign in.</p>
+                        {% endif %}
+                        <a href="{{ url_for('twofa') }}" class="btn btn-outline-dark w-100 rounded-pill">Manage two-factor login</a>
+                    </div>
+
+                    <hr class="my-4">
+
+                    <div id="push" data-csrf="{{ csrf_token() }}">
+                        <h6 class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-5">notifications_active</span>Notifications on this device</h6>
+                        <p class="small text-body-secondary mb-2" id="push-state">Get a notification for replies, follows and messages, even when Thought isn't open.</p>
+                        <button type="button" class="btn btn-outline-dark w-100 rounded-pill" id="push-btn" disabled>Checking…</button>
+                    </div>
+                    <script src="{{ url_for('static', filename='js/push.js') }}"></script>
+
+                    <hr class="my-4">
+
                     <div class="mt-4">
                         <h6>Git Access Token</h6>
                         <div class="input-group mb-3">

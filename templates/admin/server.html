@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+
+{% macro bar(used, total, warn=80, bad=92) %}
+{% set pct = (used / total * 100) if total else 0 %}
+<div class="progress mt-1" style="height: 6px;"><div class="progress-bar {{ 'bg-danger' if pct >= bad else 'bg-warning' if pct >= warn else '' }}" style="width: {{ [pct, 100]|min }}%;{% if pct < warn %} background: var(--accent);{% endif %}"></div></div>
+{% endmacro %}
+
+{% block content %}
+<div class="wrap">
+  <div class="d-flex align-items-center gap-2 mb-1">
+    <span class="material-symbols-outlined fs-2" style="color: var(--accent);">dns</span>
+    <h1 class="h2 mb-0">Server</h1>
+  </div>
+  <p class="text-body-secondary mb-3">How the machine running Thought is doing, its backups, and who can join.</p>
+
+  <ul class="nav study-tabs mb-4">
+    {% for key, label in [('health', 'Health'), ('backups', 'Backups'), ('signups', 'Sign-ups')] %}
+    <li class="nav-item"><a class="nav-link {{ 'active' if tab == key }}" href="?tab={{ key }}">{{ label }}{% if key == 'signups' and pending is defined and pending %} <span class="badge text-bg-danger rounded-pill">{{ pending|length }}</span>{% endif %}</a></li>
+    {% endfor %}
+  </ul>
+
+  {% if tab == 'health' %}
+  <div class="row g-3">
+    {% for d in h.disks %}
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body">
+        <div class="d-flex justify-content-between small"><strong>Disk · {{ d.label }}</strong><span>{{ d.free|filesize }} free of {{ d.total|filesize }}</span></div>
+        {{ bar(d.used, d.total, 80, 92) }}
+      </div></div>
+    </div>
+    {% endfor %}
+    {% if h.memory %}
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body">
+        {% set m = h.memory %}
+        <div class="d-flex justify-content-between small"><strong>Memory</strong><span>{{ m.available|filesize }} free of {{ m.total|filesize }}</span></div>
+        {{ bar(m.total - m.available, m.total, 80, 92) }}
+        {% if m.swap_total %}<div class="d-flex justify-content-between small mt-2"><span>Swap</span><span>{{ (m.swap_total - m.swap_free)|filesize }} used of {{ m.swap_total|filesize }}</span></div>{{ bar(m.swap_total - m.swap_free, m.swap_total, 50, 80) }}{% endif %}
+      </div></div>
+    </div>
+    {% endif %}
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body small">
+        <strong class="d-block mb-2">Machine</strong>
+        {% if h.temp is not none %}<div class="d-flex justify-content-between"><span>CPU temperature</span><span class="{{ 'text-danger fw-bold' if h.temp >= 80 else 'text-warning fw-bold' if h.temp >= 70 }}">{{ '%.1f'|format(h.temp) }} °C</span></div>{% endif %}
+        {% if h.load %}<div class="d-flex justify-content-between"><span>Load (1, 5, 15 min)</span><span>{{ '%.2f · %.2f · %.2f'|format(h.load[0], h.load[1], h.load[2]) }} on {{ h.cpus }} core{{ '' if h.cpus == 1 else 's' }}</span></div>{% endif %}
+        {% if h.uptime %}<div class="d-flex justify-content-between"><span>Up for</span><span>{{ (h.uptime // 86400)|int }}d {{ ((h.uptime % 86400) // 3600)|int }}h {{ ((h.uptime % 3600) // 60)|int }}m</span></div>{% endif %}
+        <div class="d-flex justify-content-between"><span>Python</span><span>{{ h.python }}</span></div>
+      </div></div>
+    </div>
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body small">
+        <strong class="d-block mb-2">Processes</strong>
+        {% for p in h.procs %}<div class="d-flex justify-content-between"><span>{{ 'Database' if p.name == 'database' else 'Web worker' }} <span class="text-body-secondary">#{{ p.pid }}</span></span><span>{{ p.rss|filesize }}</span></div>
+        {% else %}<span class="text-body-secondary">Process details aren't available on this system.</span>{% endfor %}
+      </div></div>
+    </div>
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body small">
+        <strong class="d-block mb-2">Stored data</strong>
+        {% for key, label in [('DB', 'Database'), ('IMAGES', 'Photos and videos'), ('FILES', 'Files'), ('repos', 'Repositories'), ('backups', 'Backups')] %}
+        <div class="d-flex justify-content-between"><span>{{ label }}</span><span>{{ h.sizes.get(key, 0)|filesize }}</span></div>
+        {% endfor %}
+        <div class="d-flex justify-content-between"><span>Unsaved changes log</span><span>{{ h.wal|filesize }}</span></div>
+        {% if h.measured %}<div class="text-body-secondary mt-2">Folder sizes measured {{ h.measured.strftime('%H:%M') }}, every 10 minutes.</div>{% endif %}
+      </div></div>
+    </div>
+    <div class="col-md-6">
+      <div class="card h-100"><div class="card-body small">
+        <strong class="d-block mb-2">Records</strong>
+        {% for name, n in h.collections[:12] %}<div class="d-flex justify-content-between"><code>{{ name }}</code><span>{{ n }}</span></div>{% endfor %}
+      </div></div>
+    </div>
+  </div>
+  <p class="small text-body-secondary mt-3"><a href="?tab=health">Refresh</a></p>
+
+  {% elif tab == 'backups' %}
+  <div class="card mb-3"><div class="card-body">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <div class="me-auto small">
+        {% if on %}Backs up every night at {{ '%02d'|format(hour) }}:00 and keeps the last {{ keep }}.{% else %}Automatic backups are off (<code>BACKUPS=0</code>).{% endif %}
+        Unchanged photos and files are shared between backups, so each one only adds what changed.
+        <div class="text-body-secondary">Saved in <code>{{ where }}</code>. Copy the database download somewhere else now and then.</div>
+      </div>
+      <form method="post" action="{{ url_for('backup_now') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-dark rounded-pill" {{ 'disabled' if state.running }}>{{ 'Backing up…' if state.running else 'Back up now' }}</button>
+      </form>
+    </div>
+    {% if state.last_error %}<div class="alert alert-danger small mt-3 mb-0">Last backup failed: {{ state.last_error }}</div>{% endif %}
+  </div></div>
+
+  <div class="card overflow-hidden">
+    <div class="list-group list-group-flush">
+      {% for b in items %}
+      <div class="list-group-item p-3">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <strong>{{ b.created|replace('T', ' ') if b.created else b.name }}</strong>
+          {% if b.label and b.label != 'auto' %}<span class="badge text-bg-light border fw-normal">{{ b.label|replace('-', ' ') }}</span>{% endif %}
+          <span class="small text-body-secondary">{{ b.files or 0 }} files · took {{ b.seconds or 0 }}s</span>
+          <div class="ms-auto d-flex gap-2">
+            <a class="btn btn-sm btn-outline-dark rounded-pill" href="{{ url_for('backup_download', name=b.name) }}">Database .zip</a>
+            <button class="btn btn-sm btn-outline-dark rounded-pill" type="button" data-bs-toggle="collapse" data-bs-target="#r-{{ loop.index }}">Restore…</button>
+            <form method="post" action="{{ url_for('backup_delete', name=b.name) }}" onsubmit="return confirm('Delete this backup?')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline-danger rounded-pill">Delete</button>
+            </form>
+          </div>
+        </div>
+        <form method="post" action="{{ url_for('backup_restore', name=b.name) }}" class="collapse mt-3" id="r-{{ loop.index }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <p class="small mb-2">This puts every post, message, account, photo, file and repository back the way it was at this time. Anything newer is removed. A backup of right now is made first, so you can undo it.</p>
+          <div class="d-flex gap-2">
+            <input class="form-control form-control-sm" name="confirm" placeholder='Type "restore"' autocomplete="off" required>
+            <button class="btn btn-sm btn-danger rounded-pill text-nowrap">Restore this backup</button>
+          </div>
+        </form>
+      </div>
+      {% else %}
+      <div class="list-group-item text-center text-body-secondary py-4">No backups yet.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% else %}
+  <div class="card mb-3"><div class="card-body">
+    <h2 class="h6">Who can sign up</h2>
+    <form method="post" action="{{ url_for('signup_mode') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% for key, text in modes.items() %}
+      <div class="form-check">
+        <input class="form-check-input" type="radio" name="mode" id="m-{{ key }}" value="{{ key }}" {{ 'checked' if key == mode }}>
+        <label class="form-check-label" for="m-{{ key }}"><strong>{{ key|capitalize }}</strong> <span class="text-body-secondary">· {{ text }}</span></label>
+      </div>
+      {% endfor %}
+      <button class="btn btn-dark rounded-pill mt-2">Save</button>
+    </form>
+  </div></div>
+
+  {% if pending %}
+  <h2 class="h6 mt-4">Waiting for approval</h2>
+  <div class="card overflow-hidden mb-3"><div class="list-group list-group-flush">
+    {% for u in pending %}
+    <div class="list-group-item p-3">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <strong>{{ u.username }}</strong><span class="small text-body-secondary">{{ u.email }}</span>
+        <div class="ms-auto d-flex gap-2">
+          {% for action, cls in [('approve', 'btn-dark'), ('reject', 'btn-outline-danger')] %}
+          <form method="post" action="{{ url_for('pending_user', user_id=u._id, action=action) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm {{ cls }} rounded-pill">{{ 'Approve' if action == 'approve' else 'Turn down' }}</button>
+          </form>
+          {% endfor %}
+        </div>
+      </div>
+      {% if u.join_note %}<div class="small mt-2">“{{ u.join_note }}”</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div></div>
+  {% endif %}
+
+  <h2 class="h6 mt-4">Invite links</h2>
+  <form method="post" action="{{ url_for('invite_new') }}" class="card card-body mb-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-5"><label class="form-label small mb-1">For (optional)</label><input class="form-control form-control-sm" name="note" maxlength="80" placeholder="e.g. Book club"></div>
+      <div class="col-4 col-sm-2"><label class="form-label small mb-1">Uses</label><input class="form-control form-control-sm" type="number" name="uses" value="1" min="1" max="1000"></div>
+      <div class="col-4 col-sm-2"><label class="form-label small mb-1">Days</label><input class="form-control form-control-sm" type="number" name="days" value="7" min="0" max="365" title="0 = never expires"></div>
+      <div class="col-4 col-sm-3"><button class="btn btn-sm btn-dark rounded-pill w-100">Make link</button></div>
+    </div>
+    {% if mode != 'invite' %}<div class="small text-body-secondary mt-2">Invite links only matter when sign-ups are set to Invite.</div>{% endif %}
+  </form>
+  <div class="card overflow-hidden"><div class="list-group list-group-flush">
+    {% for inv in invites %}
+    {% set link = base ~ url_for('register', invite=inv._id) %}
+    <div class="list-group-item p-3 {{ 'opacity-50' if not inv.live }}">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <code class="user-select-all small text-break">{{ link }}</code>
+        <div class="ms-auto d-flex gap-2">
+          <button type="button" class="btn btn-sm btn-outline-dark rounded-pill" onclick="navigator.clipboard.writeText(this.dataset.link); this.textContent='Copied'" data-link="{{ link }}">Copy</button>
+          <form method="post" action="{{ url_for('invite_delete', code=inv._id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-danger rounded-pill">Delete</button>
+          </form>
+        </div>
+      </div>
+      <div class="small text-body-secondary">{% if inv.note %}{{ inv.note }} · {% endif %}{{ inv.uses_left }} of {{ inv.uses }} uses left · {% if inv.expires %}expires {{ inv.expires.strftime('%Y-%m-%d') }}{% else %}never expires{% endif %} · by {{ inv.by }}</div>
+    </div>
+    {% else %}
+    <div class="list-group-item text-center text-body-secondary py-4">No invite links yet.</div>
+    {% endfor %}
+  </div></div>
+  {% endif %}
+</div>
+{% endblock %}

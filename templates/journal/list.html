@@ -12,6 +12,22 @@
     <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Search your notes" aria-label="Search your notes">
   </form>
 
+  {% if resurface %}
+  <div class="card mb-4"><div class="card-body">
+    <h2 class="h6 d-flex align-items-center gap-1 mb-3"><span class="material-symbols-outlined fs-5" style="color: var(--accent);">history</span>Worth another look</h2>
+    {% for n in resurface.on_day %}
+    <a href="{{ url_for('journal_note', note_id=n._id) }}" class="d-block mb-2"><span class="small text-body-secondary">On this day, {{ resurface.now - n.created.year }} year{{ '' if resurface.now - n.created.year == 1 else 's' }} ago ·</span> {{ n.title }}</a>
+    {% endfor %}
+    {% if resurface.pick %}
+    <a href="{{ url_for('journal_note', note_id=resurface.pick._id) }}" class="d-block mb-2"><span class="small text-body-secondary">Not touched since {{ resurface.pick.updated|format_timestamp }} ·</span> {{ resurface.pick.title }}</a>
+    {% endif %}
+    {% if resurface.lonely %}
+    <div class="small text-body-secondary mt-3 mb-1">Not linked to anything yet. Could they connect to another note?</div>
+    <div class="d-flex flex-wrap gap-2">{% for n in resurface.lonely %}<a href="{{ url_for('journal_note', note_id=n._id) }}" class="badge rounded-pill text-bg-light border fw-normal text-decoration-none">{{ n.title }}</a>{% endfor %}</div>
+    {% endif %}
+  </div></div>
+  {% endif %}
+
   {% if notes %}
   <div class="list-group">
     {% for n in notes %}

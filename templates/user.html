@@ -61,6 +61,7 @@
                               data-following="{{ 'true' if current_user._id in user.followers else 'false' }}"
                               data-requested="{{ 'true' if current_user._id in user.follow_requests else 'false' }}"
                               title="{{ 'Unfollow' if current_user._id in user.followers else 'Cancel follow request' if current_user._id in user.follow_requests else 'Follow' }}">{% if current_user._id in user.followers %}person_remove{% elif current_user._id in user.follow_requests %}hourglass_top{% else %}person_add{% endif %}</span>
+                        {% if not user.is_private %}<a href="{{ url_for('feed_user', username=user.username) }}" class="material-symbols-outlined text-decoration-none text-reset" title="Feed of {{ user.username }}'s public posts (RSS/Atom)" aria-label="Feed">rss_feed</a>{% endif %}
                     {% else %}
                                                 <div class="d-flex gap-3 text-muted small">
                             <span>Posts: {{ stats.total_posts }}</span>

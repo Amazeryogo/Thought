@@ -274,11 +274,13 @@ def post_view(post_id):
         else:
             top_comments.append(comment)
 
+    from thought.ideas import argument
     return render_template(
         "post_view.html",
         post=post,
         form=form,
         comments=top_comments,
+        arg=argument(all_comments),
         User=User
     )
 
@@ -531,15 +533,23 @@ def user(username):
 
 @app.route("/register", methods=['GET', 'POST'])
 def register():
+    from thought.site import site, invite_ok, use_invite
     form = CreateUserForm()
+    mode = site()["signup"]
+    if request.method == "GET" and request.args.get("invite"):
+        form.invite.data = request.args.get("invite")
+    if mode == "closed":
+        return render_template('forms/register.html', title='Register', form=form, mode=mode)
     if form.validate_on_submit():
         if request.method == 'POST':
             username = request.form["username"]
             email = request.form["email"]
-            invcode = "idk123"
+            invcode = (form.invite.data or "").strip() if mode == "invite" else ""
             password = generate_password_hash(request.form["password"])
             find_user = User.get_by_email(email)
-            if is_reserved(username) or User.get_by_username(username):
+            if mode == "invite" and not invite_ok(invcode):
+                flash("That invite link isn't valid anymore. Ask for a new one.", 'warning')
+            elif is_reserved(username) or User.get_by_username(username):
                 flash('That username is taken.', 'warning')
             elif not name_is_clean(username):
                 flash("Pick a username without profanity.", 'warning')
@@ -547,6 +557,14 @@ def register():
                 if len(username) in range(USERNAME_MIN,USERNAME_MAX+1):
                     if len(request.form["password"]) in range(PASSWORD_MIN,PASSWORD_MAX+1):
                         User.register(username, email, password, invcode)
+                        made = db.userdb.find_one({"username": username, "email": email}) or {}
+                        if mode == "invite":
+                            use_invite(invcode, made.get("_id"))
+                        if mode == "approval" and made:
+                            db.userdb.update_one({"_id": made["_id"]}, {"$set": {
+                                "pending": True, "join_note": (form.note.data or "").strip()[:500]}})
+                            flash("Thanks! An admin will look at your request. You can sign in once it's approved.", 'success')
+                            return redirect(url_for('login'))
                         flash(f'Account created for {form.username.data}!', 'success')
                         return redirect(url_for('home'))
                     else:
@@ -558,7 +576,7 @@ def register():
                     flash('username does not meet requirements')
             else:
                 flash(f'Account already exists for {form.username.data}!', 'success')
-    return render_template('forms/register.html', title='Register', form=form)
+    return render_template('forms/register.html', title='Register', form=form, mode=mode)
 
 
 @app.route("/login", methods=['GET', 'POST'])
@@ -575,13 +593,19 @@ def login():
                 return redirect(url_for('login'))
 
             if user is not None and User.login_valid(username, password):
+                if (db.userdb.find_one({"_id": user._id}) or {}).get('pending'):
+                    flash("Your account is waiting for an admin to approve it.", "warning")
+                    return redirect(url_for('login'))
+                safe_next = next if next and next.startswith('/') and not next.startswith('//') and '\\' not in next else None
+                from thought.twofa import needs_code, start_login
+                if needs_code(user):
+                    return start_login(user, form.remember_me.data, safe_next)
                 login_user(user)
                 db.userdb.update_one(
                     {"_id": user._id},
                     {"$set": {"last_seen": dt.now()}}
                 )
                 flash(f'You are now logged in as {form.username.data}!', 'success')
-                safe_next = next if next and next.startswith('/') and not next.startswith('//') and '\\' not in next else None
                 return redirect(safe_next or url_for('home'))
             else:
                 flash('Invalid login!', 'danger')
@@ -995,6 +1019,7 @@ def settings():
             return redirect('/me')
 
     return render_template('forms/settings.html', title='Settings', form=form,
+                           twofa_on=bool((db.userdb.find_one({"_id": current_user._id}) or {}).get("totp_on")),
                            storage_used=uploads.filestore.storage_used(current_user._id),
                            storage_quota=uploads.STORAGE_QUOTA_BYTES)
 
@@ -2063,7 +2088,7 @@ from thought.gallery import (media_with_albums, user_albums, album_from_form, ad
 from thought import uploads
 from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
 from thought.profanity import screen
-from thought import journal, issues
+from thought import journal, issues, site, twofa, feeds, push
 
 
 def _fix_timestamps():

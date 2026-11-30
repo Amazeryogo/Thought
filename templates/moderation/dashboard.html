@@ -74,7 +74,14 @@
         <a href="/{{ u.username }}" class="fw-bold">{{ u.username }}</a>
         {% if u.is_banned %}<span class="badge text-bg-danger">Banned</span>{% endif %}
         {% if u.permissions %}<span class="badge text-bg-secondary">Staff</span>{% endif %}
-        <form method="POST" action="{{ url_for('ban_user', user_id=u._id) }}" class="ms-auto"
+        {% if u.totp_on %}
+        <form method="POST" action="{{ url_for('twofa_reset', user_id=u._id) }}" class="ms-auto"
+              onsubmit="return confirm(this.dataset.confirm)" data-confirm="Turn off two-factor login for {{ u.username }}? Only do this if you're sure it's them.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-dark rounded-pill">Reset 2FA</button>
+        </form>
+        {% endif %}
+        <form method="POST" action="{{ url_for('ban_user', user_id=u._id) }}" class="{{ '' if u.totp_on else 'ms-auto' }}"
               onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ 'Unban' if u.is_banned else 'Ban' }} {{ u.username }}?">
           <input type="hidden" name="action" value="{{ 'unban' if u.is_banned else 'ban' }}">
           <button class="btn btn-sm rounded-pill {{ 'btn-outline-dark' if u.is_banned else 'btn-outline-danger' }}">{{ 'Unban' if u.is_banned else 'Ban' }}</button>

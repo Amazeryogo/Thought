@@ -18,9 +18,14 @@ services:
       - MAIL_DEFAULT_SENDER
       - PUBLIC_URL
       - MODERATION_PASSWORD
+      - SIGNUP_MODE
+      - BACKUPS
+      - BACKUP_KEEP
+      - BACKUP_HOUR
     volumes:
       - ./DB:/app/DB
       - ./IMAGES:/app/IMAGES
       - ./repos:/app/repos
       - ./FILES:/app/FILES
+      - ./backups:/app/backups
     restart: unless-stopped

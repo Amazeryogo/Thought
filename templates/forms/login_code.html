@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container pb-5">
+  <div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+      <div class="card">
+        <div class="card-body p-4">
+          <h2 class="text-center mb-2">Two-factor code</h2>
+          <p class="text-center text-body-secondary small mb-4">Open your authenticator app and type the 6-digit code for Thought. Lost your phone? Use one of your recovery codes.</p>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input class="form-control form-control-lg text-center mb-3" name="code" autocomplete="one-time-code" inputmode="text"
+                   autofocus required maxlength="20" placeholder="123456" aria-label="Code">
+            <button class="btn btn-dark rounded-pill w-100">Sign in</button>
+          </form>
+          <p class="text-center small mt-3 mb-0"><a href="{{ url_for('login') }}">Start over</a></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

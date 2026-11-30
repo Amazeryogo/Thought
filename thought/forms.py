@@ -13,6 +13,8 @@ class CreateUserForm(FlaskForm):
     username = StringField('Username', validators=[DataRequired()])
     password = PasswordField('Password', validators=[DataRequired()])
     email = StringField('Email', validators=[DataRequired(), Email()])
+    invite = StringField('Invite code')
+    note = TextAreaField('Tell us a little about yourself (optional)')
     submit = SubmitField('Join Thought')
 
 

@@ -15,6 +15,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = Flask(__name__, root_path=PROJECT_ROOT)
 app.config['SECRET_KEY'] = SECRET_KEY
 app.config['MAX_CONTENT_LENGTH'] = 512 * 1024 * 1024
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 login = LoginManager(app)
 login.login_view = '/login'
 app.config['TESTING'] = False

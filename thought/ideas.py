@@ -143,3 +143,50 @@ def send_post(post_id):
     Messages.send_message(sender=current_user._id, receiver=to._id, message=f"Shared a post: {p.get('title') or ''}",
                           post={"post_id": post_id, "title": p.get("title") or "", "author": author})
     return jsonify(ok=True, to=to.username)
+
+
+FOR, AGAINST = ("support", "evidence"), ("challenge",)
+MAP_DEPTH = 8
+
+
+def argument(comments):
+    ids = {c._id for c in comments}
+    kids = {}
+    for c in comments:
+        kids.setdefault(c.parent_comment_id if c.parent_comment_id in ids else None, []).append(c)
+    score = {}
+    for c in reversed(comments):
+        s = 1
+        for k in kids.get(c._id, []):
+            v = max(score.get(k._id, 1), 0)
+            s += v if k.kind in FOR else -v if k.kind in AGAINST else 0
+        score[c._id] = s
+    top = kids.get(None, [])
+    pick = lambda kinds: max((c for c in top if c.kind in kinds), key=lambda c: score[c._id], default=None)
+    return {"kids": kids, "score": score, "top": top, "support": pick(FOR), "challenge": pick(AGAINST)}
+
+
+def _flat(root, kids):
+    out, stack = [], [(root, 0)]
+    while stack:
+        c, d = stack.pop()
+        out.append((c, min(d, MAP_DEPTH)))
+        stack.extend((k, d + 1) for k in reversed(kids.get(c._id, [])))
+    return out
+
+
+@app.route("/post/<post_id>/map")
+@login_required
+def argument_map(post_id):
+    from thought.models import Post, Comment
+    post = Post.get_by_id(post_id)
+    if not post or not can_see_post(post):
+        abort(404)
+    arg = argument(Comment.find_by_post_id(post_id))
+    groups = [("For", FOR), ("Against", AGAINST), ("Open questions", ("question",)), ("Other replies", ("comment",))]
+    sections = []
+    for label, kinds in groups:
+        roots = sorted((c for c in arg["top"] if c.kind in kinds), key=lambda c: -arg["score"][c._id])
+        sections.append((label, kinds[0], [row for c in roots for row in _flat(c, arg["kids"])]))
+    return render_template("post_map.html", post=post, sections=sections, score=arg["score"], arg=arg,
+                           title=f"Argument map · {post.title}")

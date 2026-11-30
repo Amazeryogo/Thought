@@ -204,6 +204,10 @@ class Collection:
     def aggregate(self, pipeline):
         return self._send_cmd('aggregate', pipeline=self._serialize_pipeline(pipeline)) or []
 
+def command(cmd, **kwargs):
+    return Collection("system")._send_cmd(cmd, **kwargs)
+
+
 class Cursor:
     def __init__(self, collection, query=None):
         self.collection = collection

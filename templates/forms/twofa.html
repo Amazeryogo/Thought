@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container pb-5">
+  <div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+      <div class="card">
+        <div class="card-body p-4">
+          <h2 class="mb-1">Two-factor login</h2>
+          {% if on %}
+          <p class="d-flex align-items-center gap-1 mb-4" style="color: var(--ok);"><span class="material-symbols-outlined">verified_user</span>On. Signing in needs your password and a code from your phone.</p>
+
+          {% if codes %}
+          <div class="alert alert-warning">
+            <strong>Save these recovery codes now.</strong> Each works once if you lose your phone. They won't be shown again.
+            <pre class="mt-2 mb-2 fs-6" id="codes">{% for c in codes %}{{ c }}
+{% endfor %}</pre>
+            <button type="button" class="btn btn-sm btn-outline-dark rounded-pill" onclick="navigator.clipboard.writeText(document.getElementById('codes').innerText)">Copy</button>
+          </div>
+          {% endif %}
+
+          <p class="small text-body-secondary">{{ left }} recovery code{{ '' if left == 1 else 's' }} left.</p>
+          <form method="post" action="{{ url_for('twofa_recovery') }}" class="d-flex gap-2 mb-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input class="form-control" name="code" placeholder="Code from your app" required autocomplete="one-time-code">
+            <button class="btn btn-outline-dark rounded-pill text-nowrap">New recovery codes</button>
+          </form>
+
+          <hr>
+          <h3 class="h6">Turn it off</h3>
+          <form method="post" action="{{ url_for('twofa_off') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input class="form-control mb-2" type="password" name="password" placeholder="Your password" required autocomplete="current-password">
+            <input class="form-control mb-2" name="code" placeholder="Code from your app or a recovery code" required autocomplete="one-time-code">
+            <button class="btn btn-outline-danger rounded-pill w-100">Turn off two-factor login</button>
+          </form>
+          {% else %}
+          <p class="text-body-secondary mb-4">Protect your account with a code from an authenticator app (Google Authenticator, Authy, 1Password, Aegis…) as well as your password.</p>
+          <ol class="ps-3">
+            <li class="mb-3">Scan this with your authenticator app:
+              <div class="my-3 text-center"><a href="{{ uri }}" title="Open in your authenticator app">{{ qr }}</a></div>
+              <div class="small text-body-secondary">Can't scan? Tap the code on your phone, or type this key: <code class="user-select-all">{{ secret }}</code></div>
+            </li>
+            <li>Type the 6-digit code it shows:
+              <form method="post" class="d-flex gap-2 mt-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input class="form-control" name="code" inputmode="numeric" maxlength="7" placeholder="123456" required autocomplete="one-time-code">
+                <button class="btn btn-dark rounded-pill text-nowrap">Turn on</button>
+              </form>
+            </li>
+          </ol>
+          {% endif %}
+          <p class="mt-4 mb-0 small"><a href="{{ url_for('settings') }}">Back to settings</a></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -24,7 +24,9 @@ RULES = {
     "post_react": (120, 60), "poll_vote": (60, 60), "story_like": (120, 60), "toggle_follow": (60, 60),
     "block_user": (30, 600), "report_content": (20, 3600),
     "settings": (20, 600), "create_group": (5, 3600), "create_repo": (10, 3600),
-    "register": (20, 3600), "login": (30, 600),
+    "register": (20, 3600), "login": (30, 600), "login_code": (20, 600),
+    "twofa": (20, 600), "twofa_off": (10, 600), "twofa_recovery": (10, 600), "push_subscribe": (30, 600),
+    "backup_now": (10, 3600), "backup_restore": (5, 3600), "invite_new": (60, 3600),
 }
 DEFAULT_RULE = (240, 60)
 EXEMPT = {"upload_chunk", "user_active", "story_seen", "save_theme", "git_backend",

@@ -7,6 +7,7 @@
         <h1 class="h3 mb-1">{{ group.name }}</h1>
         <div class="small text-body-secondary d-flex flex-wrap gap-2">
           <span class="vis-badge {{ 'vis-protected' if group.visibility == 'invite' else 'vis-public' }}">{{ VISIBILITIES[group.visibility] }}</span>
+          {% if group.visibility == 'public' %}<a href="{{ url_for('feed_community', group_id=group._id) }}" class="d-inline-flex align-items-center gap-1" title="Feed of this community's posts (RSS/Atom)"><span class="material-symbols-outlined fs-6">rss_feed</span>Feed</a>{% endif %}
           <span>{{ group.members|length }} member{{ 's' if group.members|length != 1 }}</span>
           <span>· owned by <a href="/{{ owner_name }}">{{ owner_name }}</a></span>
           {% if role and role != 'member' %}<span>· you're the {{ 'owner' if role == 'owner' else 'moderator' }}</span>{% endif %}

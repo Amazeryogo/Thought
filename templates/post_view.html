@@ -59,8 +59,21 @@
             {% set tally = namespace(d={}) %}
             {% for c in comments %}{% for r in [c] + (c.replies or []) %}{% if r.kind != 'comment' %}{% set _ = tally.d.update({r.kind: tally.d.get(r.kind, 0) + 1}) %}{% endif %}{% endfor %}{% endfor %}
             {% for k, n in tally.d|dictsort %}<span class="badge rounded-pill text-bg-light border fw-normal kind-{{ k }}"><span class="material-symbols-outlined fs-6 align-middle">{{ reply_kinds[k][1] }}</span> {{ n }} {{ reply_kinds[k][0]|lower }}</span>{% endfor %}
+            {% if tally.d %}<a href="{{ url_for('argument_map', post_id=post._id) }}" class="btn btn-sm btn-outline-dark rounded-pill d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-6">account_tree</span>Argument map</a>{% endif %}
         </div>
         <div class="card-body">
+            {% if arg and (arg.support or arg.challenge) %}
+            <div class="row g-2 mb-4">
+                {% for label, c in [('Strongest support', arg.support), ('Strongest challenge', arg.challenge)] if c %}
+                <div class="col-md-6">
+                    <div class="border rounded-4 p-3 h-100 kind-{{ c.kind }}-box">
+                        <div class="small text-body-secondary d-flex align-items-center gap-1 mb-1"><span class="material-symbols-outlined fs-6">{{ reply_kinds[c.kind][1] }}</span>{{ label }} · {{ c.username }}</div>
+                        <div class="small">{{ c.content|truncate(220) }}</div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
 
             {% for comment in comments %}
             <div class="d-flex gap-3 mb-4">

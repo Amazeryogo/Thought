@@ -50,7 +50,7 @@
             </div>
             {% endif %}
             <div class="d-flex justify-content-between align-items-center mx-auto mb-4" style="max-width: 750px;">
-                <h2 class="mb-0">{{ title or 'Home' }}</h2>
+                <h2 class="mb-0">{{ title or 'Home' }}{% if title and title.startswith('#') %} <a href="{{ url_for('feed_tag', name=title[1:]) }}" class="material-symbols-outlined align-middle fs-5 text-decoration-none text-reset" title="Feed of {{ title }} (RSS/Atom)" aria-label="Feed">rss_feed</a>{% endif %}</h2>
                 {% if not title %}
                 <a href="/upload/post" class="btn btn-dark rounded-pill px-3">
                     <span class="material-symbols-outlined me-1 fs-5">post_add</span>New post

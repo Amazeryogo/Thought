@@ -22,11 +22,12 @@ PERMISSIONS = {
     "remove_content": ("Remove content", "Delete any post or comment that breaks the rules."),
     "ban_users": ("Ban users", "Ban and unban accounts."),
     "manage_communities": ("Manage communities", "Edit, moderate or delete any community."),
+    "run_server": ("Run the server", "Backups, server health and who can sign up."),
     "verified": ("Verified badge", "Shows a verified badge next to your name."),
 }
 PRESETS = {
     "Moderator": ["review_reports", "remove_content"],
-    "Admin": ["review_reports", "remove_content", "ban_users", "manage_communities"],
+    "Admin": ["review_reports", "remove_content", "ban_users", "manage_communities", "run_server"],
 }
 RESERVED_USERNAMES = {"thoughtmodteam", "thoughtmoderation", "moderation", "moderator", "moderators",
                       "admin", "administrator", "thought", "thoughtteam", "support", "staff"}

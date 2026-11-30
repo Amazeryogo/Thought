@@ -12,10 +12,22 @@
                         <small class="d-block mt-2 fs-6">or <a href="/login">Sign In</a></small>
                     </h2>
 
+                    {% if mode == 'closed' %}
+                    <p class="text-center text-body-secondary mb-0">This Thought isn't taking new accounts right now.</p>
+                    {% else %}
+                    {% if mode == 'invite' %}<p class="small text-body-secondary">Joining needs an invite link from an admin.</p>{% endif %}
+                    {% if mode == 'approval' %}<p class="small text-body-secondary">An admin approves new accounts. You'll be able to sign in once yours is approved.</p>{% endif %}
                     <form action="" method="post">
                         {% import "_forms.html" as wtf %}
-                        {{ wtf.quick_form(form) }}
+                        {{ form.hidden_tag() }}
+                        {{ wtf.render_field(form.username) }}
+                        {{ wtf.render_field(form.email) }}
+                        {{ wtf.render_field(form.password) }}
+                        {% if mode == 'invite' %}{{ wtf.render_field(form.invite) }}{% endif %}
+                        {% if mode == 'approval' %}{{ wtf.render_field(form.note) }}{% endif %}
+                        {{ wtf.render_field(form.submit, class_="btn btn-dark rounded-pill w-100") }}
                     </form>
+                    {% endif %}
                 </div>
             </div>
         </div>

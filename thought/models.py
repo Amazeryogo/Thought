@@ -291,6 +291,8 @@ class Notification:
 
     def save_to_db(self):
         db.notificationsdb.insert_one(self.json())
+        from thought import push
+        push.notify(self.user_id)
 
     @classmethod
     def create(cls, user_id, type, sender_id, post_id=None, comment_id=None):
@@ -345,6 +347,8 @@ class Messages:
         timestamp = bruh.now()
         new_message = cls(sender=sender, receiver=receiver, timestamp=timestamp, message=message, media=media, story=story, post=post)
         new_message.save_to_db()
+        from thought import push
+        push.notify(receiver)
         return new_message.json()
 
     @classmethod
