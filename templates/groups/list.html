@@ -1,33 +1,60 @@
 {% extends "base.html" %}
 
-{% block content %}
-<div class="container py-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2>Communities</h2>
-        <a href="{{ url_for('create_group') }}" class="btn btn-primary">Create Group</a>
+{% macro group_card(g, invite=False) %}
+<div class="col">
+  <div class="card h-100">
+    <div class="card-body d-flex flex-column">
+      <div class="d-flex align-items-start gap-2 mb-1">
+        <span class="material-symbols-outlined" style="color: var(--accent);">{{ 'lock' if g.visibility == 'invite' else 'groups' }}</span>
+        <a href="{{ url_for('group_view', group_id=g._id) }}" class="h6 fw-bold mb-0 text-body text-decoration-none flex-grow-1">{{ g.name }}</a>
+        <span class="vis-badge {{ 'vis-protected' if g.visibility == 'invite' else 'vis-public' }}">{{ VISIBILITIES[g.visibility] }}</span>
+      </div>
+      <p class="small text-body-secondary mb-3 flex-grow-1">{{ (g.description or '')|truncate(140) }}</p>
+      <div class="d-flex align-items-center gap-2">
+        <small class="text-body-secondary me-auto">{{ g.members|length }} member{{ 's' if g.members|length != 1 }}</small>
+        {% if invite %}
+        <form action="{{ url_for('join_group', group_id=g._id) }}" method="POST"><button class="btn btn-sm btn-dark rounded-pill">Accept</button></form>
+        <form action="{{ url_for('group_decline_invite', group_id=g._id) }}" method="POST"><button class="btn btn-sm btn-outline-dark rounded-pill">Decline</button></form>
+        {% elif current_user._id in g.members %}
+        <a href="{{ url_for('group_view', group_id=g._id) }}" class="btn btn-sm btn-outline-dark rounded-pill">Open</a>
+        {% elif g.visibility == 'public' %}
+        <form action="{{ url_for('join_group', group_id=g._id) }}" method="POST"><button class="btn btn-sm btn-dark rounded-pill">Join</button></form>
+        {% elif current_user._id in g.join_requests %}
+        <span class="small text-body-secondary">Requested</span>
+        {% elif g.allow_requests %}
+        <form action="{{ url_for('join_group', group_id=g._id) }}" method="POST"><button class="btn btn-sm btn-outline-dark rounded-pill">Request</button></form>
+        {% endif %}
+      </div>
     </div>
+  </div>
+</div>
+{% endmacro %}
 
-    <div class="row row-cols-1 row-cols-md-2 g-4">
-        {% for g in groups %}
-        <div class="col">
-            <div class="card h-100 shadow-sm rounded-4">
-                <div class="card-body">
-                    <h5 class="card-title">
-                        <a href="{{ url_for('group_view', group_id=g._id) }}" class="text-decoration-none text-dark">{{ g.name }}</a>
-                    </h5>
-                    <p class="card-text text-muted">{{ g.description }}</p>
-                    <small class="d-block mb-3 text-muted">{{ g.members|length }} members</small>
-                    {% if current_user._id not in g.members %}
-                    <form action="{{ url_for('join_group', group_id=g._id) }}" method="POST">
-                        <button type="submit" class="btn btn-outline-primary btn-sm">Join</button>
-                    </form>
-                    {% else %}
-                    <span class="badge badge-success">Member</span>
-                    {% endif %}
-                </div>
-            </div>
-        </div>
-        {% endfor %}
-    </div>
+{% block content %}
+<div class="wrap">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h2 mb-0">Communities</h1>
+    <a href="{{ url_for('create_group') }}" class="btn btn-dark btn-plus" title="Create a community" aria-label="Create a community"><span class="material-symbols-outlined">add</span></a>
+  </div>
+
+  {% if invites %}
+  <div class="eyebrow mb-2">Invites</div>
+  <div class="row row-cols-1 row-cols-md-2 g-3 mb-4">{% for g in invites %}{{ group_card(g, True) }}{% endfor %}</div>
+  {% endif %}
+
+  {% if mine %}
+  <div class="eyebrow mb-2">Your communities</div>
+  <div class="row row-cols-1 row-cols-md-2 g-3 mb-4">{% for g in mine %}{{ group_card(g) }}{% endfor %}</div>
+  {% endif %}
+
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <div class="eyebrow me-auto">Discover</div>
+    <form class="d-flex gap-2" method="GET"><input class="form-control form-control-sm rounded-pill" name="q" value="{{ q }}" placeholder="Search communities"></form>
+  </div>
+  <div class="row row-cols-1 row-cols-md-2 g-3">
+    {% for g in discover %}{{ group_card(g) }}{% else %}
+    <div class="col-12 text-center text-body-secondary py-4">{{ 'No communities match.' if q else 'Nothing new to discover yet.' }} <a href="{{ url_for('create_group') }}">Start one</a>.</div>
+    {% endfor %}
+  </div>
 </div>
 {% endblock %}

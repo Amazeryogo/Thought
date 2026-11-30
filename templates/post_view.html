@@ -1,23 +1,21 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container mt-4">
+<div class="wrap">
 
     <!-- Display the post -->
     {% include '_post.html' %}
 
-    <hr>
-
     <!-- New Comment Form -->
     <div class="card my-4">
-        <h5 class="card-header">Leave a Comment:</h5>
+        <h5 class="card-header py-3">Leave a comment</h5>
         <div class="card-body">
             <form method="POST" action="">
                 {{ form.hidden_tag() }}
-                <div class="form-group">
+                <div class="mb-3">
                     {{ form.content(class="form-control", rows="3", placeholder="Write your comment...") }}
                 </div>
-                {{ form.submit(class="btn btn-primary mt-2") }}
+                {{ form.submit(class="btn btn-dark rounded-pill mt-2 px-4") }}
             </form>
         </div>
     </div>
@@ -25,22 +23,20 @@
     <!-- Comments Section -->
     {% if comments %}
     <div class="card my-4">
-        <h5 class="card-header">
-            Comments ({{ comments|length }})
-        </h5>
+        <h5 class="card-header py-3">Comments ({{ comments|length }})</h5>
         <div class="card-body">
 
             {% for comment in comments %}
-            <div class="media mb-4">
-                <img class="d-flex mr-3 rounded-circle" src="{{ User.avatar(comment.username) }}" alt="User Avatar" style="width:50px;">
-                <div class="media-body">
-                    <h5 class="mt-0">
+            <div class="d-flex gap-3 mb-4">
+                <img class="avatar" src="{{ User.avatar(comment.username) }}" alt="User Avatar" style="width:50px; height:50px;">
+                <div class="flex-grow-1 min-w-0">
+                    <h5 class="mt-0 h6 fw-bold">
                         {{ comment.username }}
-                        <small class="text-muted">{{ comment.timestamp.strftime('%Y-%m-%d %H:%M') }}</small>
+                        <small class="text-body-secondary fw-normal ms-1">{{ comment.timestamp.strftime('%Y-%m-%d %H:%M') }}</small>
 
                         {% if current_user._id == comment.user_id %}
                         <form action="{{ url_for('delete_comment', comment_id=comment._id) }}" method="POST" class="d-inline ms-2">
-                            <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this comment?')">Delete</button>
+                            <button class="btn btn-sm btn-outline-danger rounded-pill" onclick="return confirm('Delete this comment?')">Delete</button>
                         </form>
                         {% endif %}
                     </h5>
@@ -49,26 +45,26 @@
 
                     <!-- Reply Form -->
                     <form method="POST" action="{{ url_for('reply_to_comment', comment_id=comment._id) }}" class="mt-2">
-                        <div class="form-group">
+                        <div class="mb-3">
                             <textarea name="reply_content" class="form-control" rows="2" placeholder="Write a reply..." required></textarea>
                         </div>
-                        <button class="btn btn-sm btn-outline-primary mt-1"><span class="material-symbols-outlined">arrow_upload_ready</span></button>
+                        <button class="btn btn-sm btn-outline-dark rounded-pill px-3">Reply</button>
                     </form>
 
                     <!-- Replies -->
                     {% if comment.replies %}
                     <div class="mt-3">
                         {% for reply in comment.replies %}
-                        <div class="media mt-3">
-                            <img class="d-flex mr-3 rounded-circle" src="{{ User.avatar(reply.username) }}" alt="User Avatar" style="width:40px;">
-                            <div class="media-body">
-                                <h6 class="mt-0">
+                        <div class="d-flex gap-3 mt-3">
+                            <img class="avatar" src="{{ User.avatar(reply.username) }}" alt="User Avatar" style="width:40px; height:40px;">
+                            <div class="flex-grow-1 min-w-0">
+                                <h6 class="mt-0 fw-bold">
                                     {{ reply.username }}
-                                    <small class="text-muted">{{ reply.timestamp.strftime('%Y-%m-%d %H:%M') }}</small>
+                                    <small class="text-body-secondary fw-normal ms-1">{{ reply.timestamp.strftime('%Y-%m-%d %H:%M') }}</small>
 
                                     {% if current_user._id == reply.user_id %}
                                     <form action="{{ url_for('delete_comment', comment_id=reply._id) }}" method="POST" class="d-inline ms-2">
-                                        <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this reply?')">Delete</button>
+                                        <button class="btn btn-sm btn-outline-danger rounded-pill" onclick="return confirm('Delete this reply?')">Delete</button>
                                     </form>
                                     {% endif %}
                                 </h6>

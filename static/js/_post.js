@@ -49,6 +49,8 @@ document.addEventListener("DOMContentLoaded", () => {
         button.addEventListener("click", () => {
             const postId = button.getAttribute("data-post-id");
             const index = button.getAttribute("data-index");
+            // Lock the poll while the vote is sent so a double click can't vote twice
+            button.closest(".poll-wrapper").querySelectorAll(".poll-option").forEach(b => b.disabled = true);
 
             fetch(`/poll/vote/${postId}`, {
                 method: "POST",
@@ -57,13 +59,13 @@ document.addEventListener("DOMContentLoaded", () => {
             })
             .then(response => response.json())
             .then(data => {
-                if (data.success) {
-                    location.reload();
-                } else {
-                    alert(data.message);
-                }
+                if (!data.success) alert(data.message);
+                location.reload();
             })
-            .catch(err => console.error("Error:", err));
+            .catch(err => {
+                console.error("Error:", err);
+                location.reload();
+            });
         });
     });
 

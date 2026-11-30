@@ -57,7 +57,7 @@ document.addEventListener('DOMContentLoaded', () => {
             reactionList.classList.add("d-flex", "gap-1", "mt-1");
             for (const [emoji, users] of Object.entries(msg.reactions)) {
                 const badge = document.createElement("span");
-                badge.classList.add("badge", "badge-light", "border", "rounded-pill");
+                badge.classList.add("badge", "bg-body-tertiary", "text-body", "border", "rounded-pill");
                 badge.innerText = `${emoji} ${users.length}`;
                 reactionList.appendChild(badge);
             }

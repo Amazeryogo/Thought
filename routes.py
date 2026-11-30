@@ -7,12 +7,16 @@ import time
 import subprocess
 import shutil
 import markdown
-from datetime import datetime as dt
-from core import app, db, ASCENDING, DESCENDING
+import json
+from datetime import datetime as dt, timedelta
+from flask_mail import Message as FlaskMessage
+from core import app, db, mail, ASCENDING, DESCENDING
 from profanity import filter_profanity
 from flask import request, jsonify
 from hashlib import md5
 from functools import wraps
+import hmac
+import threading
 import urllib.request
 def rate_limit(limit=500, period=60):
     def decorator(f):
@@ -87,7 +91,22 @@ def load_user(user_id):
 
 
 
+_landing_stats = {"at": 0, "data": None}
+
 @app.route('/')
+def landing():
+    # Public front page: what Thought is, with a few live counts (cached so visitors don't scan the DB each time)
+    if time.time() - _landing_stats["at"] > 60:
+        _landing_stats["data"] = {
+            "users": len(list(db.userdb.find({}))),
+            "posts": len(list(db.postdb.find({"is_draft": {"$ne": True}}))),
+            "groups": len(list(db.groupsdb.find({}))),
+            "repos": len(list(db.reposdb.find({}))),
+        }
+        _landing_stats["at"] = time.time()
+    return render_template('landing.html', stats=_landing_stats["data"])
+
+
 @app.route('/home', methods=['GET', 'POST'])
 @login_required
 def home():
@@ -101,7 +120,7 @@ def home():
     # If feed is too small, supplement with global posts
     p_list = list(posts)
     if len(p_list) < 5:
-        global_posts = db.postdb.find({"user_id": {"$nin": feed_users}}).sort("timestamp", DESCENDING).limit(10)
+        global_posts = db.postdb.find({"user_id": {"$nin": feed_users}, "is_draft": {"$ne": True}, "group_id": None}).sort("timestamp", DESCENDING).limit(10)
         p_list.extend(list(global_posts))
         # Re-sort combined list
         p_list.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
@@ -110,7 +129,17 @@ def home():
     for i in p_list:
         i['content'] = markdown.markdown(i['content'])
         p2.append(i)
-    return render_template('home.html', posts=p2)
+
+    # Newest videos from the same people, for the gallery column
+    feed_videos = []
+    for uid in feed_users:
+        if can_see_gallery(uid):
+            vids = gallery_media(uid)[0][:6]
+            for v in vids:
+                v["username"] = get_username(uid)
+            feed_videos.extend(vids)
+    feed_videos.sort(key=lambda v: v["mtime"], reverse=True)
+    return render_template('home.html', posts=p2, feed_videos=feed_videos[:12], stories=stories_bar())
 
 @app.route('/explore')
 @login_required
@@ -193,24 +222,28 @@ def hashtag_view(name):
 @app.route("/poll/vote/<post_id>", methods=['POST'])
 @login_required
 def poll_vote(post_id):
-    option_index = request.json.get('option')
     post = db.postdb.find_one({"_id": post_id})
-    if not post or 'poll' not in post:
-        flash('No poll!', 'danger')
+    poll = post.get('poll') if post else None
+    if not poll:
+        return jsonify({"success": False, "message": "This post has no poll."}), 404
 
-    # Check if user already voted
-    for opt in post['poll']['options']:
-        if current_user._id in opt.get('voters', []):
-            flash('already voted!', 'danger')
-    # Add vote
+    options = poll.get('options', [])
+    option_index = (request.get_json(silent=True) or {}).get('option')
+    if isinstance(option_index, bool) or not isinstance(option_index, int) or not 0 <= option_index < len(options):
+        return jsonify({"success": False, "message": "Invalid option."}), 400
+
+    # One vote per person, unless the author allowed multiple choices (then one vote per option)
+    if poll.get('multiple'):
+        if current_user._id in options[option_index].get('voters', []):
+            return jsonify({"success": False, "message": "You already voted for this option."}), 400
+    elif any(current_user._id in o.get('voters', []) for o in options):
+        return jsonify({"success": False, "message": "You have already voted in this poll."}), 400
+
     db.postdb.update_one(
         {"_id": post_id},
         {"$addToSet": {f"poll.options.{option_index}.voters": current_user._id}}
     )
-    # Re-fetch for updated counts
-    updated_post = db.postdb.find_one({"_id": post_id})
-    flash('voted!', 'success')
-    return redirect('/post/'+post_id)
+    return jsonify({"success": True})
 @app.route("/follow_request/<action>/<user_id>", methods=["POST"])
 @login_required
 def handle_follow_request(action, user_id):
@@ -254,7 +287,7 @@ def user_status(username):
 @login_required
 def post_view(post_id):
     post = Post.get_by_id(post_id)
-    if not post:
+    if not post or not can_view_group_id(getattr(post, 'group_id', None)):
         abort(404)
 
     form = CommentForm()
@@ -267,6 +300,7 @@ def post_view(post_id):
                 user_id=current_user._id,
                 content=content
             )
+            auto_flag('comment', comment._id, current_user._id, form.content.data, url_for('post_view', post_id=post_id))
             # Notify post owner
             Notification.create(post.user_id, 'comment', current_user._id, post_id=post_id, comment_id=comment._id)
 
@@ -320,6 +354,7 @@ def reply_to_comment(comment_id):
 
     content = request.form.get("reply_content")
     if content:
+        original = content
         content = filter_profanity(content)
         if len(content) in range(COMMENT_MIN,COMMENT_MAX+1):
             comment = Comment.create(
@@ -328,6 +363,7 @@ def reply_to_comment(comment_id):
                 content=content,
                 parent_comment_id=comment_id
             )
+            auto_flag('comment', comment._id, current_user._id, original, url_for('post_view', post_id=parent_comment.post_id))
             # Notify parent comment owner
             Notification.create(parent_comment.user_id, 'comment', current_user._id, post_id=parent_comment.post_id, comment_id=comment._id)
 
@@ -349,7 +385,7 @@ def reply_to_comment(comment_id):
 @login_required
 def delete_comment(comment_id):
     comment = Comment.get_by_id(comment_id)
-    if comment and (comment.user_id == current_user._id or current_user.is_admin):
+    if comment and (comment.user_id == current_user._id or has_perm(current_user, 'remove_content')):
         db.commentdb.delete_one({"_id": comment_id})
         flash("Comment deleted.", "success")
     else:
@@ -362,7 +398,38 @@ def favicon():
     return send_from_directory(os.path.join(app.root_path, 'static'),
                                'favicon.ico', mimetype='image/vnd.microsoft.icon')
 
-ALLOWED_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "mp4", "webm")
+IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "webp")
+VIDEO_EXTENSIONS = ("mp4", "webm", "mov", "m4v")
+ALLOWED_EXTENSIONS = IMAGE_EXTENSIONS + VIDEO_EXTENSIONS
+
+
+def gallery_dir(user_id):
+    return os.path.join(IMAGED, 'users', user_id, 'images')
+
+
+def gallery_media(user_id):
+    """A user's gallery uploads, newest first, split into (videos, images)."""
+    folder = gallery_dir(user_id)
+    try:
+        names = [n for n in os.listdir(folder) if allowed_file(n)]
+    except FileNotFoundError:
+        return [], []
+    items = sorted(({"name": n, "user_id": user_id, "mtime": os.path.getmtime(os.path.join(folder, n))}
+                    for n in names), key=lambda i: i["mtime"], reverse=True)
+    videos = [i for i in items if i["name"].rsplit(".", 1)[1].lower() in VIDEO_EXTENSIONS]
+    images = [i for i in items if i["name"].rsplit(".", 1)[1].lower() in IMAGE_EXTENSIONS]
+    return videos, images
+
+
+def can_see_gallery(owner_id):
+    # Same rules as the profile: blocked either way hides it, private accounts need a follow
+    if owner_id == current_user._id:
+        return True
+    owner = db.userdb.find_one({"_id": owner_id})
+    if not owner or current_user._id in owner.get('blocked_users', []) \
+            or owner_id in current_user.json().get('blocked_users', []):
+        return False
+    return not owner.get('is_private') or current_user._id in owner.get('followers', [])
 
 
 def allowed_file(filename):
@@ -380,29 +447,39 @@ def upload_content():
         if not files or all(f.filename == "" for f in files):
             flash("No selected files", "warning")
             return redirect(request.url)
-        user_folder = os.path.join(IMAGED, 'users', current_user._id,'images')
+        user_folder = gallery_dir(current_user._id)
         os.makedirs(user_folder, exist_ok=True)
         saved_files = []
         for file in files:
             if file and allowed_file(file.filename):
-                filename = secure_filename(file.filename)
-                save_path = os.path.join(user_folder, filename)
-                file.save(save_path)
+                # Prefix so two uploads called video.mp4 don't overwrite each other
+                filename = f"{uuid.uuid4().hex[:8]}_{secure_filename(file.filename)}"
+                file.save(os.path.join(user_folder, filename))
                 saved_files.append(filename)
         if saved_files:
-            flash(f"{len(saved_files)} image(s) uploaded successfully!", "success")
-            return redirect("/me")
+            album_id = album_from_form(request.form)
+            if album_id:
+                add_to_album(album_id, saved_files)
+            n_videos = sum(1 for f in saved_files if f.rsplit(".", 1)[1].lower() in VIDEO_EXTENSIONS)
+            parts = [f"{n_videos} video{'s' if n_videos != 1 else ''}" if n_videos else "",
+                     f"{len(saved_files) - n_videos} image{'s' if len(saved_files) - n_videos != 1 else ''}"
+                     if len(saved_files) - n_videos else ""]
+            flash(f"Uploaded {' and '.join(p for p in parts if p)}.", "success")
         else:
-            flash("No valid image files uploaded!", "danger")
-            return redirect("/me")
+            flash(f"Nothing uploaded. Allowed types: {', '.join(ALLOWED_EXTENSIONS)}.", "danger")
+        return redirect("/me")
 
-    return render_template("forms/upload_content.html")
+    return render_template("forms/upload_content.html", albums=user_albums(current_user._id),
+                           selected_album=request.args.get("album"))
 
 
 @app.route("/image/<userid>/<imageuid>", methods=["GET", "POST"])
 @login_required
 def render_image(userid,imageuid):
-    return send_from_directory(IMAGED + '/users/' + userid +'/images', imageuid)
+    if not can_see_gallery(userid):
+        abort(404)
+    # send_from_directory answers Range requests, which video seeking needs
+    return send_from_directory(gallery_dir(secure_filename(userid)), imageuid, conditional=True)
 
 @app.route("/delete_image/<image_name>", methods=["POST"])
 @login_required
@@ -411,7 +488,8 @@ def delete_image(image_name):
     image_path = os.path.join(IMAGED, 'users', current_user._id, 'images', image_name)
     if os.path.exists(image_path):
         os.remove(image_path)
-        flash(f"Image {image_name} deleted.", "success")
+        db.albumsdb.update_many({"user_id": current_user._id}, {"$pull": {"items": image_name}})
+        flash("Deleted.", "success")
     else:
         flash("Image not found.", "danger")
     return redirect(url_for('user', username='me'))
@@ -499,19 +577,11 @@ def user(username):
     for post in posts:
         post['content'] = markdown.markdown(post['content'])
         p2.append(post)
-    image_dir = os.path.join(IMAGED,'users', user._id, 'images')
-    user_images = []
-    if os.path.exists(image_dir):
-        user_images = [f for f in os.listdir(image_dir) if f.lower().endswith(ALLOWED_EXTENSIONS)]
-    video = []
-    non_video = []
-    for k in user_images:
-        if k.lower().endswith(("png", "jpg", "jpeg", "gif")):
-            non_video.append(k)
-        else:
-            video.append(k)
+    video, non_video, albums = media_with_albums(user._id)
     return render_template(
         'user.html',
+        albums=[a for a in albums if a["count"]],
+        story_live=has_active_story(user._id),
         user=user,
         posts=p2,
         avatar=avatar,
@@ -531,7 +601,11 @@ def register():
             invcode = "idk123"
             password = generate_password_hash(request.form["password"])  # .decode('utf-8')
             find_user = User.get_by_email(email)
-            if find_user is None:
+            if is_reserved_username(username) or User.get_by_username(username):
+                flash('That username is taken.', 'warning')
+            elif not name_is_clean(username):
+                flash("Pick a username without profanity.", 'warning')
+            elif find_user is None:
                 if len(username) in range(USERNAME_MIN,USERNAME_MAX+1):
                     if len(request.form["password"]) in range(PASSWORD_MIN,PASSWORD_MAX+1):
                         User.register(username, email, password, invcode)
@@ -585,11 +659,13 @@ def login():
 def createnewpost():
     form = PostForm()
     # Populate communities
-    user_groups = db.groupsdb.find({"members": current_user._id})
+    # Only communities where this user is allowed to post
     group_choices = [('account', 'My Account')]
-    for g in user_groups:
-        group_choices.append((g['_id'], f"Group: {g['name']}"))
+    for g in groups_user_can_post_in(current_user._id):
+        group_choices.append((g['_id'], f"Community: {g['name']}"))
     form.post_to.choices = group_choices
+    if request.method == 'GET' and request.args.get('group') in dict(group_choices):
+        form.post_to.data = request.args['group']
 
     p = 0
     if form.validate_on_submit():
@@ -610,12 +686,17 @@ def createnewpost():
                     save_path = os.path.join(user_folder, unique_filename)
                     file.save(save_path)
                     image_urls.append(f"/image/posts/{current_user._id}/{unique_filename}")
+        original = f"{title}\n{content}"
         content = filter_profanity(content)
+        title = filter_profanity(title)
 
         if len(content) in range(POST_MIN, POST_MAX+1):
             visibility = form.visibility.data
             is_draft = form.is_draft.data
             post_to = form.post_to.data
+            if post_to != 'account' and post_to not in dict(group_choices):
+                flash("You can't post in that community.", "danger")
+                return render_template('forms/edit_post.html', form=form, p=p)
             poll_data = None
             if form.is_poll.data and form.poll_options.data:
                 # If posting to group, must be owner or mod
@@ -625,8 +706,12 @@ def createnewpost():
                         flash("Only moderators can create polls in this community.", "danger")
                         return render_template('forms/edit_post.html', form=form, p=p)
 
-                options = [o.strip() for o in form.poll_options.data.split(',')]
-                poll_data = {"options": [{"text": o, "voters": []} for o in options]}
+                options = [o.strip() for o in form.poll_options.data.split(',') if o.strip()]
+                if len(options) < 2:
+                    flash("A poll needs at least two options.", "danger")
+                    return render_template('forms/edit_post.html', form=form, p=p)
+                poll_data = {"options": [{"text": o, "voters": []} for o in options],
+                             "multiple": bool(form.poll_multiple.data)}
 
             new_post_data = {
                 "title": title,
@@ -645,6 +730,7 @@ def createnewpost():
                     flash("Failed to save post. Please try again.", "danger")
                     return render_template('forms/edit_post.html', form=form, p=p)
                 new_post = Post(**res)
+                auto_flag('post', new_post._id, current_user._id, original, url_for('post_view', post_id=new_post._id))
             except Exception as e:
                 flash(f"Database error: {e}", "danger")
                 return render_template('forms/edit_post.html', form=form, p=p)
@@ -761,6 +847,8 @@ def block_user(username):
     v = get_idd(username)
     if v == current_user._id:
         return jsonify({"success": False, "message": "You cannot block yourself!"}), 400
+    if is_team(v):
+        return jsonify({"success": False, "message": "The moderation team can't be blocked."}), 400
 
     db.userdb.update_one({"_id": current_user._id}, {"$addToSet": {"blocked_users": v}})
     # Also unfollow
@@ -795,177 +883,11 @@ def report_content(type, id):
     })
     return jsonify({"success": True, "message": "Report submitted."})
 
-@app.route("/admin/dashboard")
-@login_required
-def admin_dashboard():
-    if not current_user.json().get('is_admin'):
-        abort(403)
-
-    reports = db.reportsdb.find({"status": "pending"}).sort("timestamp", -1)
-    users = db.userdb.find().limit(50)
-    return render_template('admin/dashboard.html', reports=reports, users=users)
-
-@app.route("/admin/ban/<user_id>", methods=['POST'])
-@login_required
-def ban_user(user_id):
-    if not current_user.json().get('is_admin'):
-        abort(403)
-
-    db.userdb.update_one({"_id": user_id}, {"$set": {"is_banned": True}})
-    db.audit_logs.insert_one({
-        "action": "ban_user",
-        "admin_id": current_user._id,
-        "target_id": user_id,
-        "timestamp": dt.now()
-    })
-    flash("User banned.", "success")
-    return redirect(url_for('admin_dashboard'))
-
-
-
 @app.route("/api/post/<post_id>/view", methods=['POST'])
 @login_required
 def track_view(post_id):
     db.postdb.update_one({"_id": post_id}, {"$inc": {"views": 1}})
     return jsonify({"success": True})
-
-@app.route("/groups")
-@login_required
-def groups_list():
-    groups = db.groupsdb.find()
-    return render_template('groups/list.html', groups=groups)
-
-@app.route("/group/create", methods=['GET', 'POST'])
-@login_required
-def create_group():
-    if request.method == 'POST':
-        name = request.form.get('name')
-        desc = request.form.get('description')
-        db.groupsdb.insert_one({
-            "name": name,
-            "description": desc,
-            "owner_id": current_user._id,
-            "members": [current_user._id],
-            "timestamp": dt.now()
-        })
-        flash("Group created!", "success")
-        return redirect(url_for('groups_list'))
-    return render_template('forms/create_group.html')
-
-@app.route("/group/<group_id>")
-@login_required
-def group_view(group_id):
-    group_data = db.groupsdb.find_one({"_id": group_id})
-    if not group_data:
-        abort(404)
-    group = Group(**group_data)
-    posts = db.postdb.find({"group_id": group_id, "is_draft": {"$ne": True}}).sort("timestamp", DESCENDING)
-    is_member = current_user._id in group.members
-    is_mod = current_user._id in group.mods or group.owner_id == current_user._id
-
-    # Sidebar data
-    owner = User.get_by_id(group.owner_id)
-    mods = [User.get_by_id(uid) for uid in group.mods]
-    members = [User.get_by_id(uid) for uid in group.members[:10]] # Limit preview
-
-    p2 = []
-    for i in posts:
-        i['content'] = markdown.markdown(i['content'])
-        p2.append(i)
-
-    return render_template('groups/view.html',
-                           group=group,
-                           posts=p2,
-                           is_member=is_member,
-                           is_mod=is_mod,
-                           owner=owner,
-                           mods=mods,
-                           members=members,
-                           User=User)
-
-@app.route("/group/<group_id>/stats")
-@login_required
-def group_stats(group_id):
-    group = Group.get_by_id(group_id)
-    if not group or (group.owner_id != current_user._id and current_user._id not in group.mods):
-        abort(403)
-
-    group_posts = db.postdb.find({"group_id": group_id})
-    total_views = sum(p.get('views', 0) for p in group_posts)
-
-    stats = {
-        "member_count": len(group.members),
-        "post_count": len(list(db.postdb.find({"group_id": group_id}))),
-        "total_views": total_views,
-        "request_count": len(group.join_requests)
-    }
-    return render_template('groups/stats.html', group=group, stats=stats)
-
-@app.route("/group/<group_id>/appoint_mod/<user_id>", methods=['POST'])
-@login_required
-def appoint_mod(group_id, user_id):
-    group = Group.get_by_id(group_id)
-    if not group or group.owner_id != current_user._id:
-        abort(403)
-
-    db.groupsdb.update_one({"_id": group_id}, {"$addToSet": {"mods": user_id}})
-    flash("Moderator appointed.", "success")
-    return redirect(url_for('group_view', group_id=group_id))
-
-@app.route("/group/join/<group_id>", methods=['POST'])
-@login_required
-def join_group(group_id):
-    group = Group.get_by_id(group_id)
-    if not group:
-        abort(404)
-    if current_user._id in group.members:
-        flash("Already a member.", "info")
-    elif current_user._id in group.join_requests:
-        flash("Request already pending.", "info")
-    else:
-        db.groupsdb.update_one({"_id": group_id}, {"$addToSet": {"join_requests": current_user._id}})
-        Notification.create(group.owner_id, 'group_request', current_user._id, comment_id=group_id)
-        flash("Join request sent!", "success")
-    return redirect(url_for('groups_list'))
-
-@app.route("/group/leave/<group_id>", methods=['POST'])
-@login_required
-def leave_group(group_id):
-    group = Group.get_by_id(group_id)
-    if not group:
-        abort(404)
-    if group.owner_id == current_user._id:
-        flash("Owners cannot leave their community. Delete it instead?", "warning")
-    else:
-        db.groupsdb.update_one({"_id": group_id}, {"$pull": {"members": current_user._id, "mods": current_user._id}})
-        flash("You have left the community.", "info")
-    return redirect(url_for('groups_list'))
-
-@app.route("/group/manage/<group_id>")
-@login_required
-def group_manage(group_id):
-    group = Group.get_by_id(group_id)
-    if not group or (group.owner_id != current_user._id and current_user._id not in group.mods):
-        abort(403)
-
-    requests = [User.get_by_id(uid) for u_id in group.join_requests if (uid := u_id)]
-    return render_template('groups/manage.html', group=group, requests=requests)
-
-@app.route("/group/request/<action>/<group_id>/<user_id>", methods=["POST"])
-@login_required
-def handle_group_request(action, group_id, user_id):
-    group = Group.get_by_id(group_id)
-    if not group or (group.owner_id != current_user._id and current_user._id not in group.mods):
-        abort(403)
-
-    if action == "accept":
-        db.groupsdb.update_one({"_id": group_id}, {"$pull": {"join_requests": user_id}, "$addToSet": {"members": user_id}})
-        Notification.create(user_id, 'group_accept', current_user._id, comment_id=group_id)
-        flash("Request accepted.", "success")
-    else:
-        db.groupsdb.update_one({"_id": group_id}, {"$pull": {"join_requests": user_id}})
-        flash("Request rejected.", "info")
-    return redirect(url_for('group_manage', group_id=group_id))
 
 @app.route("/dislike", methods=['POST'])
 @login_required
@@ -1004,6 +926,17 @@ def settings():
         aboutme = form.content.data.strip()
         email = form.email.data.strip()
         is_private = form.is_private.data
+        if is_team(current_user):
+            # The team account keeps its name and stays public
+            username, is_private = current_user.username, False
+            form.username.data = username
+        elif is_reserved_username(username) and username.lower() != current_user.username.lower():
+            flash('That username is reserved.', 'warning')
+            return render_template('forms/settings.html', title='Settings', form=form)
+        elif not name_is_clean(username):
+            flash("Pick a username without profanity.", 'warning')
+            return render_template('forms/settings.html', title='Settings', form=form)
+        aboutme = filter_profanity(aboutme)
         check = db.userdb.find_one({"username": form.username.data})
         if current_user.username == username:
             pass
@@ -1073,7 +1006,7 @@ def settings():
 
 @app.errorhandler(404)
 def page_not_found(e):
-    return render_template('errors/404.html')
+    return render_template('errors/404.html'), 404
 
 
 @app.route('/404')
@@ -1082,28 +1015,37 @@ def x404():
 
 
 @app.route('/git_help')
+@app.route('/help/git')
 def git_help():
-    path = "git_help.txt"
-    return send_file(path, as_attachment=True)
+    host = app.config['PUBLIC_URL'] or request.url_root.rstrip('/')
+    return render_template('help/git.html', host=host)
 
 
 @app.route('/logout', methods=['GET', 'POST'])
 def logout():
     logout_user()
     flash('bye bye!','success')
-    return redirect('/')
+    return redirect(url_for('landing'))
+
+
+RESET_REQUESTS, RESET_WINDOW = 5, 900  # reset emails per IP address per 15 minutes
 
 
 @app.route('/request_reset_password', methods=['GET', 'POST'])
 def request_reset_password():
+    if current_user.is_authenticated:
+        return redirect(url_for('settings'))
     form = RequestResetForm()
     if form.validate_on_submit():
-        user = User.get_by_email(form.email.data)
-        if user:
-            User.reset_password(form.email.data)
-            flash('An email has been sent with instructions to reset your password.', 'info')
-        else:
-            flash('There is no account with that email. You must register first.', 'warning')
+        key, now = f"reset:{request.remote_addr}", time.time()
+        db.ratelimits.delete_many({"key": key, "timestamp": {"$lt": now - RESET_WINDOW}})
+        if len(list(db.ratelimits.find({"key": key}))) >= RESET_REQUESTS:
+            flash('Too many reset requests. Try again in a few minutes.', 'warning')
+            return render_template('forms/request_reset_password.html', title='Reset Password', form=form)
+        db.ratelimits.insert_one({"key": key, "timestamp": now})
+        User.reset_password(form.email.data.strip())
+        # Same answer either way, so this page can't be used to find out who has an account
+        flash('If an account uses that email, a reset link is on its way. It expires in 30 minutes.', 'info')
         return redirect(url_for('login'))
     return render_template('forms/request_reset_password.html', title='Reset Password', form=form)
 
@@ -1112,16 +1054,17 @@ def request_reset_password():
 def reset_token(token):
     user = User.verify_reset_token(token)
     if user is None:
-        flash('That is an invalid or expired token', 'warning')
+        flash('That reset link is invalid, already used or expired. Request a new one.', 'warning')
         return redirect(url_for('request_reset_password'))
     form = ResetPasswordForm()
     if form.validate_on_submit():
-        hashed_password = generate_password_hash(form.password.data)
-        user.password = hashed_password
-        db.userdb.update_one({"_id": user.get_id()}, {"$set": {"password": user.password}})
-        flash('Your password has been updated! You are now able to log in', 'success')
-        return redirect(url_for('login'))
-    return render_template('forms/reset_password.html', title='Reset Password', form=form)
+        if not PASSWORD_MIN <= len(form.password.data) <= PASSWORD_MAX:
+            flash(f'Passwords must be {PASSWORD_MIN} to {PASSWORD_MAX} characters.', 'warning')
+        else:
+            db.userdb.update_one({"_id": user.get_id()}, {"$set": {"password": generate_password_hash(form.password.data)}})
+            flash('Your password has been updated. You can log in now.', 'success')
+            return redirect(url_for('login'))
+    return render_template('forms/reset_password.html', title='Reset Password', form=form, username=user.username)
 
 
 @app.route("/messaging/dashboard", methods=['GET', 'POST'])
@@ -1200,6 +1143,7 @@ def send_message_v2():
             return jsonify({"success": False, "error": "Message blocked."}), 403
 
     msg = Messages.send_message(sender=current_user._id, receiver=recipient, message=content)
+    auto_flag('message', msg.get('_id'), current_user._id, data.get("message"))
     db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.utcnow()}})
     return jsonify({"success": True, "message": msg})
 
@@ -1404,9 +1348,14 @@ def user_repos(username):
 def create_repo():
     form = RepositoryForm()
     if form.validate_on_submit():
-        name = secure_filename(form.name.data)
-        if not name:
-            flash("Invalid repository name.", "danger")
+        name = (form.name.data or "").strip()
+        if name.lower().endswith(".git"):
+            name = name[:-4]
+        if not name_is_clean(name.replace("-", " ").replace("_", " ")):
+            flash("Pick a repository name without profanity.", "danger")
+            return render_template("forms/create_repo.html", form=form)
+        if not REPO_NAME_RE.match(name):
+            flash("Repository names can use letters, numbers, '.', '-' and '_' (up to 100 characters) and can't start with '.' or '-'.", "danger")
             return render_template("forms/create_repo.html", form=form)
 
         existing = Repository.get_by_owner_and_name(current_user._id, name)
@@ -1420,14 +1369,14 @@ def create_repo():
 
         os.makedirs(repo_dir, exist_ok=True)
         try:
-            subprocess.run(["git", "init", "--bare"], cwd=repo_dir, check=True)
+            subprocess.run(["git", "init", "--bare", "--initial-branch=main"], cwd=repo_dir, check=True)
             # Enable git-http-backend
             subprocess.run(["git", "config", "http.receivepack", "true"], cwd=repo_dir, check=True)
 
-            new_repo = Repository(name=name, owner=current_user._id, description=form.description.data)
+            new_repo = Repository(name=name, owner=current_user._id, description=filter_profanity(form.description.data))
             new_repo.save_to_db()
             flash(f"Repository {name} created successfully!", "success")
-            return redirect(url_for("repo_view", username=current_user._id, reponame=name,current_user=current_user))
+            return redirect(url_for("repo_view", username=current_user.username, reponame=name))
         except subprocess.CalledProcessError:
             flash("Error initializing repository.", "danger")
             return render_template("forms/create_repo.html", form=form)
@@ -1435,52 +1384,61 @@ def create_repo():
     return render_template("forms/create_repo.html", form=form)
 
 
+def _load_repo(username, reponame, ref=None, path=None):
+    """Look up a repo for a web page; 404s on bad names, refs or paths."""
+    owner_id = get_idd(username) if username else None
+    repo = Repository.get_by_owner_and_name(owner_id, reponame) if owner_id else None
+    if not repo or (ref is not None and not valid_ref(ref)) or (path and not valid_repo_path(path)):
+        abort(404)
+    owner_name = get_username(repo.owner)
+    return repo, owner_name, os.path.join(os.path.abspath(REPOS_PATH), repo.owner, f"{repo.name}.git")
+
+
+def _list_branches(repo_dir):
+    return subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+                          cwd=repo_dir, capture_output=True, text=True).stdout.split()
+
+
 @app.route("/repo/<username>/<reponame>")
 @app.route("/repo/<username>/<reponame>/tree/<ref>/")
 @app.route("/repo/<username>/<reponame>/tree/<ref>/<path:path>")
 @login_required
 def repo_view(username, reponame, ref=None, path=""):
-    v = get_idd(username)
-    repo = Repository.get_by_owner_and_name(v, reponame)
-    if not repo:
-        abort(404)
-
-    repo_dir = os.path.join(REPOS_PATH, v, f"{reponame}.git")
+    repo, owner_name, repo_dir = _load_repo(username, reponame, ref, path)
     if not ref:
         ref = get_git_default_branch(repo_dir)
+        if not valid_ref(ref):
+            ref = "main"
 
-    try:
-        branches = subprocess.run(
-            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
-            cwd=repo_dir, capture_output=True, text=True
-        ).stdout.strip().splitlines()
-    except:
-        branches = []
-    check = subprocess.run(["git", "rev-parse", "--verify", ref],
-                          cwd=repo_dir, capture_output=True)
-    ref_exists = (check.returncode == 0)
-
-    entries = list_git_tree(repo_dir, ref, path)
+    branches = _list_branches(repo_dir)
+    ref_exists = git_ref_exists(repo_dir, ref)
+    entries = list_git_tree(repo_dir, ref, path) if ref_exists else []
+    if path and ref_exists and not entries:
+        abort(404)
 
     latest_commit = get_latest_commit(repo_dir, ref) if ref_exists else None
 
     readme_content = None
     if not path and ref_exists:
         for entry in entries:
-            if entry['name'].lower() in ['readme.md', 'readme.markdown']:
+            if entry['type'] == 'blob' and entry['name'].lower() in ['readme.md', 'readme.markdown', 'readme.txt', 'readme']:
                 blob = get_git_blob(repo_dir, ref, entry['name'])
                 if blob:
                     try:
-                        # Basic sanitization could go here, but using the project's markdown pattern
-                        readme_content = markdown.markdown(blob.decode('utf-8'))
-                    except:
+                        text = blob.decode('utf-8')
+                        # Escape raw HTML so a README can't inject scripts into the page
+                        readme_content = markdown.markdown(text.replace("&", "&amp;").replace("<", "&lt;"),
+                                                           extensions=["fenced_code", "tables"])
+                    except UnicodeDecodeError:
                         pass
                 break
 
-    clone_url = f"{request.url_root.rstrip('/')}/git/{username}/{reponame}.git"
+    clone_url = f"{request.url_root.rstrip('/')}/git/{owner_name}/{repo.name}.git"
     return render_template(
         "repo/repo_view.html",
         repo=repo,
+        owner_name=owner_name,
+        is_owner=repo.owner == current_user._id,
         clone_url=clone_url,
         entries=entries,
         ref=ref,
@@ -1496,164 +1454,144 @@ def repo_view(username, reponame, ref=None, path=""):
 @app.route("/repo/<username>/<reponame>/commits/<ref>")
 @login_required
 def repo_commits(username, reponame, ref):
-    v = get_idd(username)
-    repo = Repository.get_by_owner_and_name(v, reponame)
-    if not repo:
+    repo, owner_name, repo_dir = _load_repo(username, reponame, ref)
+    commits = get_commit_history(repo_dir, ref) if git_ref_exists(repo_dir, ref) else []
+    return render_template("repo/repo_commits.html", repo=repo, owner_name=owner_name,
+                           ref=ref, commits=commits, User=User)
+
+
+@app.route("/repo/<username>/<reponame>/commit/<sha>")
+@login_required
+def repo_commit(username, reponame, sha):
+    repo, owner_name, repo_dir = _load_repo(username, reponame)
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not git_ref_exists(repo_dir, sha):
         abort(404)
+    meta = subprocess.run(["git", "show", "-s", "--format=%H%x00%an%x00%at%x00%P%x00%B", sha],
+                          cwd=repo_dir, capture_output=True, text=True).stdout.split("\x00")
+    commit = {"hash": meta[0], "author": meta[1], "date": dt.fromtimestamp(int(meta[2])),
+              "parents": meta[3].split(), "message": meta[4].strip()}
 
-    repo_dir = os.path.join(REPOS_PATH, v, f"{reponame}.git")
-    commits = get_commit_history(repo_dir, ref)
-
-    return render_template(
-        "repo/repo_commits.html",
-        repo=repo,
-        ref=ref,
-        commits=commits,
-        User=User
-    )
+    limit = 400_000  # characters of diff to show
+    diff = subprocess.run(["git", "show", "--format=", "--patch", "--stat", "-M", "--no-color", sha],
+                          cwd=repo_dir, capture_output=True).stdout.decode("utf-8", "replace")
+    truncated = len(diff) > limit
+    files, stat = [], []
+    current = None
+    for line in diff[:limit].splitlines():
+        if line.startswith("diff --git "):
+            m = re.match(r"diff --git a/(.*) b/(.*)", line)
+            current = {"name": m.group(2) if m else line[11:], "lines": []}
+            files.append(current)
+        elif current is None:
+            if line.strip():
+                stat.append(line)
+        elif not line.startswith(("index ", "--- ", "+++ ")):
+            kind = "hunk" if line.startswith("@@") else "add" if line.startswith("+") else \
+                "del" if line.startswith("-") else "meta" if not line.startswith(" ") else "ctx"
+            current["lines"].append((kind, line))
+    return render_template("repo/repo_commit.html", repo=repo, owner_name=owner_name, commit=commit,
+                           files=files, stat=stat, truncated=truncated, User=User)
 
 
 @app.route("/repo/<username>/<reponame>/branches")
 @login_required
 def repo_branches(username, reponame):
-    v = get_idd(username)
-    repo = Repository.get_by_owner_and_name(v, reponame)
-    if not repo:
-        abort(404)
+    repo, owner_name, repo_dir = _load_repo(username, reponame)
+    result = subprocess.run(
+        ["git", "for-each-ref", "--sort=-committerdate",
+         "--format=%(refname:short)%00%(committerdate:relative)%00%(contents:subject)", "refs/heads/"],
+        cwd=repo_dir, capture_output=True, text=True)
+    branches = []
+    for line in result.stdout.splitlines():
+        parts = line.split("\x00")
+        if parts and parts[0]:
+            branches.append({"name": parts[0], "date": parts[1] if len(parts) > 1 else "",
+                             "message": parts[2] if len(parts) > 2 else ""})
+    return render_template("repo/repo_branches.html", repo=repo, owner_name=owner_name, branches=branches)
 
-    repo_dir = os.path.join(REPOS_PATH, v, f"{reponame}.git")
-    try:
-        result = subprocess.run(
-            ["git", "for-each-ref", "--format=%(refname:short) %(authordate:relative) %(subject)", "refs/heads/"],
-            cwd=repo_dir,
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        branches = []
-        for line in result.stdout.strip().splitlines():
-            parts = line.split(None, 2)
-            if len(parts) >= 1:
-                branches.append({
-                    "name": parts[0],
-                    "date": parts[1] if len(parts) >= 2 else "",
-                    "message": parts[2] if len(parts) >= 3 else ""
-                })
-    except subprocess.CalledProcessError:
-        branches = []
-    return render_template("repo/repo_branches.html", repo=repo, branches=branches)
+
+MAX_BLOB_VIEW = 1024 * 1024  # bigger files get a download link instead of being rendered
 
 
 @app.route("/repo/<username>/<reponame>/blob/<ref>/<path:path>")
 @login_required
 def repo_blob(username, reponame, ref, path):
-    v = get_idd(username)
-    repo = Repository.get_by_owner_and_name(v, reponame)
-    if not repo:
-        abort(404)
-
-    repo_dir = os.path.join(REPOS_PATH, v, f"{reponame}.git")
+    repo, owner_name, repo_dir = _load_repo(username, reponame, ref, path)
     blob_content = get_git_blob(repo_dir, ref, path)
-
     if blob_content is None:
         abort(404)
 
-    try:
-        content = blob_content.decode("utf-8")
-    except UnicodeDecodeError:
-        content = "[Binary content]"
+    content, binary = None, False
+    if len(blob_content) <= MAX_BLOB_VIEW:
+        try:
+            content = blob_content.decode("utf-8")
+        except UnicodeDecodeError:
+            binary = True
+    return render_template("repo/repo_blob.html", repo=repo, owner_name=owner_name, ref=ref, path=path,
+                           content=content, binary=binary, size=len(blob_content),
+                           is_owner=repo.owner == current_user._id)
 
-    return render_template(
-        "repo/repo_blob.html",
-        repo=repo,
-        ref=ref,
-        path=path,
-        content=content
-    )
+
+@app.route("/repo/<username>/<reponame>/raw/<ref>/<path:path>")
+@login_required
+def repo_raw(username, reponame, ref, path):
+    repo, owner_name, repo_dir = _load_repo(username, reponame, ref, path)
+    blob_content = get_git_blob(repo_dir, ref, path)
+    if blob_content is None:
+        abort(404)
+    try:
+        blob_content.decode("utf-8")
+        mimetype, attachment = "text/plain", False  # never text/html, so repo files can't run scripts here
+    except UnicodeDecodeError:
+        mimetype, attachment = "application/octet-stream", True
+    resp = Response(blob_content, mimetype=mimetype)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    if attachment:
+        resp.headers["Content-Disposition"] = f"attachment; filename=\"{path.rsplit('/', 1)[-1]}\""
+    return resp
 
 
 @app.route("/repo/<username>/<reponame>/edit/<ref>/<path:path>", methods=["GET", "POST"])
+@app.route("/repo/<username>/<reponame>/new/<ref>/", methods=["GET", "POST"], defaults={"path": ""})
 @login_required
 def repo_edit(username, reponame, ref, path):
-    v = get_idd(username)
-    repo = Repository.get_by_owner_and_name(v, reponame)
-    if not repo or repo.owner != current_user._id:
-        flash("Unauthorized or repository not found.", "danger")
-        return redirect(url_for('repo_view', username=v, reponame=reponame))
+    repo, owner_name, repo_dir = _load_repo(username, reponame, ref, path)
+    if repo.owner != current_user._id:
+        flash("Only the owner can edit this repository.", "danger")
+        return redirect(url_for('repo_view', username=owner_name, reponame=repo.name))
 
-    repo_dir = os.path.join(os.path.abspath(REPOS_PATH), v, f"{reponame}.git")
+    is_new = not path
+    content = ""
+    if not is_new:
+        blob_content = get_git_blob(repo_dir, ref, path)
+        if blob_content is None:
+            abort(404)
+        try:
+            content = blob_content.decode("utf-8")
+        except UnicodeDecodeError:
+            flash("Binary files can't be edited in the browser.", "warning")
+            return redirect(url_for('repo_blob', username=owner_name, reponame=repo.name, ref=ref, path=path))
 
     if request.method == "POST":
-        new_path = request.form.get("path", path)
-        new_content = request.form.get("content", "")
+        new_path = (request.form.get("path") or "").strip().strip("/")
+        content = request.form.get("content", "").replace("\r\n", "\n")
+        message = (request.form.get("message") or "").strip() or \
+            (f"Create {new_path}" if is_new else f"Update {new_path}")
+        if not valid_repo_path(new_path):
+            flash("Enter a valid file path, like docs/notes.md.", "danger")
+        elif is_new and get_git_blob(repo_dir, ref, new_path) is not None:
+            flash(f"{new_path} already exists.", "danger")
+        else:
+            try:
+                commit_file(repo_dir, ref, path, new_path, content, message, current_user)
+                flash(f"Committed {new_path} to {ref}.", "success")
+                return redirect(url_for('repo_blob', username=owner_name, reponame=repo.name, ref=ref, path=new_path))
+            except subprocess.CalledProcessError as e:
+                flash(f"Could not commit: {(e.stderr or b'').decode('utf-8', 'replace').strip() or e}", "danger")
+        path = new_path or path
 
-        try:
-            # We use a temporary index to create a commit without a working directory
-            env = os.environ.copy()
-            index_file = os.path.join(repo_dir, f"temp_index_{uuid.uuid4().hex}")
-            env["GIT_INDEX_FILE"] = index_file
-
-            # 1. Read existing tree into index
-            subprocess.run(["git", "read-tree", ref], cwd=repo_dir, env=env, check=True)
-
-            # 2. Hash the new content into a blob
-            result = subprocess.run(["git", "hash-object", "-w", "--stdin"],
-                                   cwd=repo_dir, env=env, input=new_content.encode("utf-8"),
-                                   capture_output=True, check=True)
-            blob_hash = result.stdout.decode("utf-8").strip()
-
-            # 3. Update index with the new blob at the new path
-            # Remove old path if it changed
-            if new_path != path:
-                subprocess.run(["git", "rm", "--cached", "--ignore-unmatch", path],
-                               cwd=repo_dir, env=env, check=True)
-
-            subprocess.run(["git", "update-index", "--add", "--cacheinfo", "100644", blob_hash, new_path],
-                           cwd=repo_dir, env=env, check=True)
-
-            # 4. Write tree
-            result = subprocess.run(["git", "write-tree"], cwd=repo_dir, env=env, capture_output=True, check=True)
-            tree_hash = result.stdout.decode("utf-8").strip()
-
-            # 5. Create commit
-            parent_commit = subprocess.run(["git", "rev-parse", ref],
-                                         cwd=repo_dir, env=env, capture_output=True, check=True).stdout.decode("utf-8").strip()
-
-            commit_msg = f"Update {new_path}"
-            result = subprocess.run(["git", "commit-tree", tree_hash, "-p", parent_commit, "-m", commit_msg],
-                                   cwd=repo_dir, env=env, capture_output=True, check=True)
-            new_commit_hash = result.stdout.decode("utf-8").strip()
-
-            # 6. Update ref
-            subprocess.run(["git", "update-ref", f"refs/heads/{ref}", new_commit_hash], cwd=repo_dir, env=env, check=True)
-
-            if os.path.exists(index_file):
-                os.remove(index_file)
-
-            flash(f"File {new_path} updated successfully!", "success")
-            return redirect(url_for('repo_blob', username=username, reponame=reponame, ref=ref, path=new_path))
-
-        except subprocess.CalledProcessError as e:
-            flash(f"Error committing changes: {e.stderr.decode('utf-8') if e.stderr else str(e)}", "danger")
-            if 'index_file' in locals() and os.path.exists(index_file):
-                os.remove(index_file)
-
-    blob_content = get_git_blob(repo_dir, ref, path)
-    if blob_content is None:
-        abort(404)
-
-    try:
-        content = blob_content.decode("utf-8")
-    except UnicodeDecodeError:
-        content = "[Binary content]"
-
-    return render_template(
-        "forms/templates/repo/repo_edit.html",
-        repo=repo,
-        ref=ref,
-        path=path,
-        content=content
-    )
+    return render_template("repo/repo_edit.html", repo=repo, owner_name=owner_name, ref=ref,
+                           path=path, content=content, is_new=is_new)
 
 
 @app.route("/repo/delete/<repo_id>", methods=["POST"])
@@ -1662,7 +1600,7 @@ def delete_repo(repo_id):
     repo = Repository.get_by_id(repo_id)
     if not repo or repo.owner != current_user._id:
         flash("Unauthorized or repository not found.", "danger")
-        return redirect(url_for("user_repos", username=current_user._id))
+        return redirect(url_for("user_repos", username=current_user.username))
 
     repo_dir = os.path.join(REPOS_PATH, repo.owner, f"{repo.name}.git")
     if os.path.exists(repo_dir):
@@ -1670,7 +1608,7 @@ def delete_repo(repo_id):
 
     db.reposdb.delete_one({"_id": repo_id})
     flash(f"Repository {repo.name} deleted.", "success")
-    return redirect(url_for("user_repos", username=current_user._id))
+    return redirect(url_for("user_repos", username=current_user.username))
 
 @app.route("/notifications")
 @login_required
@@ -1685,31 +1623,132 @@ def unread_notifications_count():
     count = len(db.notificationsdb.find({"user_id": current_user._id, "read": False}))
     return jsonify({"count": count})
 
-@app.route("/api/user/data")
+EXPORT_DAYS = 30  # one data export per this many days
+
+
+@app.route("/api/user/data", methods=["GET", "POST"])
 @login_required
 def get_user_data():
-    # Limit: 1 per month (30 days)
+    """Email the user a JSON file with their data. Limited to once every 30 days."""
+    if request.method == "GET":
+        return redirect(url_for('settings'))
+    if not app.config['MAIL_CONFIGURED']:
+        flash("Data export by email isn't available because this server can't send email yet.", "warning")
+        return redirect(url_for('settings'))
     last_export = current_user.json().get('last_data_export')
-    if last_export:
-        if isinstance(last_export, str):
-            last_export = dt.fromisoformat(last_export)
-        if (dt.now() - last_export).days < 30:
-            return jsonify({"error": "Data export is limited to once every 30 days."}), 429
+    if isinstance(last_export, str):
+        last_export = dt.fromisoformat(last_export)
+    if last_export and (dt.now() - last_export).days < EXPORT_DAYS:
+        next_on = (last_export + timedelta(days=EXPORT_DAYS)).strftime('%b %d')
+        flash(f"You can request your data once every {EXPORT_DAYS} days. Next possible on {next_on}.", "warning")
+        return redirect(url_for('settings'))
 
-    db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_data_export": dt.now()}})
-
-    limit = request.args.get("limit", default=100, type=int)
-
+    me = current_user._id
+    profile = {k: v for k, v in current_user.json().items() if k not in ("password", "git_token")}
+    strip = lambda docs: [{k: v for k, v in d.items() if k != "__v"} for d in docs]
     user_data = {
-        "profile": current_user.json(),
-        "posts": [p for p in db.postdb.find({"user_id": current_user._id}).limit(limit)],
-        "comments": [c for c in db.commentdb.find({"user_id": current_user._id}).limit(limit)],
-        "repositories": [r for r in db.reposdb.find({"owner": current_user._id}).limit(limit)],
-        "messages_sent": [m for m in db.messagesdb.find({"sender": current_user._id}).limit(limit)],
-        "messages_received": [m for m in db.messagesdb.find({"receiver": current_user._id}).limit(limit)]
+        "exported_at": dt.now(),
+        "profile": profile,
+        "posts": strip(db.postdb.find({"user_id": me})),
+        "comments": strip(db.commentdb.find({"user_id": me})),
+        "messages_sent": strip(db.messagesdb.find({"sender": me})),
+        "messages_received": strip(db.messagesdb.find({"receiver": me})),
+        "community_messages": strip(db.groupmsgs.find({"user_id": me})),
+        "communities": [{"_id": g["_id"], "name": g.get("name"), "owner": g.get("owner_id") == me}
+                        for g in db.groupsdb.find({"members": me})],
+        "repositories": strip(db.reposdb.find({"owner": me})),
+        "shared_files": [{k: v for k, v in f.items() if k not in ("password_hash", "__v")}
+                         for f in db.filesdb.find({"user_id": me})],
+        "gallery": [i["name"] for i in sum(gallery_media(me), [])],
+        "albums": strip(db.albumsdb.find({"user_id": me})),
+        "bookmarks": current_user.json().get("bookmarks", []),
     }
+    payload = json.dumps(user_data, default=str, indent=2).encode("utf-8")
+    filename = f"thought-data-{current_user.username}-{dt.now():%Y-%m-%d}.json"
 
-    return jsonify(user_data)
+    msg = FlaskMessage("Your Thought data", recipients=[current_user.email])
+    msg.body = (f"Hi {current_user.username},\n\nAttached is a copy of your Thought data ({filename}), "
+                "as you asked for in Settings. It's a JSON file you can open in any text editor.\n\n"
+                "If you didn't ask for this, change your password.\n")
+    msg.attach(filename, "application/json", payload)
+    username = current_user.username
+
+    def send(message):
+        with app.app_context():
+            try:
+                mail.send(message)
+            except Exception as e:
+                print(f"[data export] Could not email data to {username}: {e}", flush=True)
+    threading.Thread(target=send, args=(msg,), daemon=True).start()
+
+    db.userdb.update_one({"_id": me}, {"$set": {"last_data_export": dt.now()}})
+    flash(f"Your data is on its way to {current_user.email}.", "success")
+    return redirect(url_for('settings'))
+
+
+REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
+REF_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
+
+
+def valid_ref(ref):
+    # Refs come from the URL and are passed to git, so never let one look like an option
+    return bool(ref) and len(ref) <= 200 and REF_RE.match(ref) and ".." not in ref \
+        and not ref.endswith((".lock", "/", ".")) and "//" not in ref
+
+
+def valid_repo_path(path):
+    parts = path.split("/")
+    return bool(path) and len(path) <= 1000 and not path.startswith("-") and \
+        all(p and p not in (".", "..", ".git") for p in parts) and "\x00" not in path
+
+
+def git_ref_exists(repo_dir, ref):
+    return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                          cwd=repo_dir, capture_output=True).returncode == 0
+
+
+def fix_unborn_head(repo_dir):
+    # If HEAD points at a branch that doesn't exist (e.g. "master" when only "main" was pushed),
+    # point it at main, or the first branch there is, so clones check something out
+    head = subprocess.run(["git", "symbolic-ref", "HEAD"], cwd=repo_dir, capture_output=True, text=True).stdout.strip()
+    if head and git_ref_exists(repo_dir, head):
+        return
+    branches = subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/heads/"],
+                              cwd=repo_dir, capture_output=True, text=True).stdout.split()
+    if branches:
+        target = "refs/heads/main" if "refs/heads/main" in branches else branches[0]
+        subprocess.run(["git", "symbolic-ref", "HEAD", target], cwd=repo_dir)
+
+
+def commit_file(repo_dir, ref, old_path, new_path, content, message, user):
+    """Commit one file to branch `ref` without a working tree. Works on empty repos too."""
+    env = os.environ.copy()
+    index_file = os.path.join(repo_dir, f"temp_index_{uuid.uuid4().hex}")
+    env.update(GIT_INDEX_FILE=index_file,
+               GIT_AUTHOR_NAME=user.username, GIT_AUTHOR_EMAIL=user.email or f"{user.username}@thought",
+               GIT_COMMITTER_NAME=user.username, GIT_COMMITTER_EMAIL=user.email or f"{user.username}@thought")
+    run = lambda args, **kw: subprocess.run(["git"] + args, cwd=repo_dir, env=env, capture_output=True, check=True, **kw)
+    try:
+        parent = None
+        if git_ref_exists(repo_dir, ref):
+            parent = run(["rev-parse", f"{ref}^{{commit}}"]).stdout.decode().strip()
+            run(["read-tree", parent])
+        blob = run(["hash-object", "-w", "--stdin"], input=content.encode("utf-8")).stdout.decode().strip()
+        if old_path and old_path != new_path:
+            run(["rm", "--cached", "--ignore-unmatch", "--quiet", "--", old_path])
+        run(["update-index", "--add", "--cacheinfo", f"100644,{blob},{new_path}"])
+        tree = run(["write-tree"]).stdout.decode().strip()
+        args = ["commit-tree", tree, "-m", message] + (["-p", parent] if parent else [])
+        commit = run(args).stdout.decode().strip()
+        # Pass the old value so a push landing in between makes this fail instead of being overwritten
+        run(["update-ref", f"refs/heads/{ref}", commit, parent or "0" * 40])
+        fix_unborn_head(repo_dir)
+        return commit
+    finally:
+        if os.path.exists(index_file):
+            os.remove(index_file)
+
+
 def get_git_default_branch(repo_dir):
     try:
         # Check symbolic-ref first
@@ -1814,7 +1853,7 @@ def get_commit_history(repo_dir, ref):
         # Format: hash | author | date | subject | graph
         # Using %ad with --date=short for date
         result = subprocess.run(
-            ["git", "log", "--graph", "--format=format:%H%x09%an%x09%at%x09%s", ref],
+            ["git", "log", "--graph", "-n", "300", "--format=format:%H%x09%an%x09%at%x09%s", ref],
             cwd=repo_dir,
             capture_output=True,
             text=True,
@@ -1858,88 +1897,100 @@ def get_commit_history(repo_dir, ref):
         return []
 
 
+GIT_HTTP_BACKEND = next((p for p in ("/usr/lib/git-core/git-http-backend",
+                                     "/usr/libexec/git-core/git-http-backend",
+                                     "/opt/homebrew/opt/git/libexec/git-core/git-http-backend")
+                         if os.path.exists(p)), "/usr/lib/git-core/git-http-backend")
+GIT_SERVICES = ("info/refs", "git-upload-pack", "git-receive-pack", "HEAD")
+
+
 @app.route("/git/<username>/<reponame>.git/<path:rest>", methods=["GET", "POST"])
 def git_backend(username, reponame, rest):
-    # Fetch repository (now case-insensitive)
-    v = get_idd(username)
-    repo = Repository.get_by_owner_and_name(v, reponame)
+    # Smart HTTP only; the dumb protocol's object paths aren't served
+    if rest not in GIT_SERVICES:
+        abort(404)
+    owner_id = get_idd(username)
+    repo = Repository.get_by_owner_and_name(owner_id, reponame) if owner_id else None
     if not repo:
         abort(404)
+    owner_name = get_username(repo.owner)
 
-    # Use canonical names
-    username = get_username(repo.owner)
-    reponame = repo.name
-
-    # Simple Basic Auth for push operations using git_token
+    # Basic auth: Thought username + git token from Settings
     auth = request.authorization
     authenticated_user = None
-    if auth:
+    if auth and auth.username and auth.password:
         user = User.get_by_username(auth.username)
-        if user and user.git_token == auth.password:
+        if user and user.git_token and hmac.compare_digest(str(user.git_token), auth.password):
             authenticated_user = user
 
-    # Git protocol detection
-    is_push = (rest == "git-receive-pack" or
-               (rest == "info/refs" and request.args.get("service") == "git-receive-pack"))
+    service = request.args.get("service") if rest == "info/refs" else rest
+    is_push = service == "git-receive-pack"
+    if is_push and (not authenticated_user or authenticated_user._id != repo.owner):
+        return Response("Authentication required: use your Thought username and the git token from Settings.\n",
+                        401, {"WWW-Authenticate": 'Basic realm="Thought Git"'})
 
-    if is_push:
-        if not authenticated_user or authenticated_user.username.lower() != username.lower():
-            return Response("Unauthorized", 401, {"WWW-Authenticate": 'Basic realm="Git Login"'})
-
-    repo_dir = os.path.join(os.path.abspath(REPOS_PATH), v, f"{reponame}.git")
-
+    repo_dir = os.path.join(os.path.abspath(REPOS_PATH), repo.owner, f"{repo.name}.git")
     env = os.environ.copy()
-    env["GIT_PROJECT_ROOT"] = os.path.dirname(repo_dir)
-    env["GIT_HTTP_EXPORT_ALL"] = "1"
-    env["PATH_INFO"] = f"/{reponame}.git/{rest}"
-    env["REMOTE_USER"] = authenticated_user.username if authenticated_user else "anonymous"
-    env["REQUEST_METHOD"] = request.method
-    env["QUERY_STRING"] = request.query_string.decode("utf-8")
-    env["CONTENT_TYPE"] = request.content_type if request.content_type else ""
-    env["REMOTE_ADDR"] = request.remote_addr
-    env["SERVER_PROTOCOL"] = request.environ.get("SERVER_PROTOCOL", "HTTP/1.1")
+    env.update({
+        "GIT_PROJECT_ROOT": os.path.dirname(repo_dir),
+        "GIT_HTTP_EXPORT_ALL": "1",
+        "PATH_INFO": f"/{repo.name}.git/{rest}",
+        "REMOTE_USER": authenticated_user.username if authenticated_user else "",
+        "REQUEST_METHOD": request.method,
+        "QUERY_STRING": request.query_string.decode("utf-8"),
+        "CONTENT_TYPE": request.content_type or "",
+        "REMOTE_ADDR": request.remote_addr or "",
+        "SERVER_PROTOCOL": request.environ.get("SERVER_PROTOCOL", "HTTP/1.1"),
+        # gzip-compressed fetch negotiation and protocol v2 both depend on these
+        "HTTP_CONTENT_ENCODING": request.headers.get("Content-Encoding", ""),
+        "HTTP_GIT_PROTOCOL": request.headers.get("Git-Protocol", ""),
+    })
+    if request.content_length is not None:
+        env["CONTENT_LENGTH"] = str(request.content_length)
 
-    backend_path = "/usr/lib/git-core/git-http-backend"
+    process = subprocess.Popen([GIT_HTTP_BACKEND], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
-    process = subprocess.Popen(
-        [backend_path],
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE
-    )
-
-    stdout, stderr = process.communicate(input=request.data)
-
-    if process.returncode != 0:
-        return Response(stderr, 500)
-
-    # git-http-backend returns HTTP headers followed by the body
-    header_end = stdout.find(b"\r\n\r\n")
-    if header_end == -1:
-        header_end = stdout.find(b"\n\n")
-        body_start = header_end + 2
-    else:
-        body_start = header_end + 4
-
-    headers_raw = stdout[:header_end].decode("utf-8")
-    body = stdout[body_start:]
-
-    response_headers = []
-    status_code = 200
-    for line in headers_raw.splitlines():
-        if line.startswith("Status: "):
+    # Feed the request body from a thread so large pushes stream straight through
+    body_stream = request.stream if request.method == "POST" else None
+    def feed():
+        try:
+            if body_stream is not None:
+                shutil.copyfileobj(body_stream, process.stdin, 64 * 1024)
+        except (BrokenPipeError, OSError):
+            pass
+        finally:
             try:
-                status_code = int(line.split(" ")[1])
+                process.stdin.close()
+            except OSError:
+                pass
+    threading.Thread(target=feed, daemon=True).start()
+
+    # git-http-backend speaks CGI: headers, a blank line, then the body
+    status_code, response_headers = 200, []
+    while True:
+        line = process.stdout.readline()
+        if not line or line in (b"\r\n", b"\n"):
+            break
+        key, _, value = line.decode("latin-1").strip().partition(":")
+        if key.lower() == "status":
+            try:
+                status_code = int(value.split()[0])
             except (IndexError, ValueError):
                 pass
-        elif ":" in line:
-            key, value = line.split(":", 1)
-            # Avoid duplicate Content-Length or Transfer-Encoding if Flask handles them
-            if key.strip().lower() not in ["content-length", "transfer-encoding", "connection"]:
-                response_headers.append((key.strip(), value.strip()))
+        elif key.lower() not in ("content-length", "transfer-encoding", "connection"):
+            response_headers.append((key, value.strip()))
 
-    return Response(body, status_code, response_headers)
+    def stream():
+        try:
+            while chunk := process.stdout.read(64 * 1024):
+                yield chunk
+        finally:
+            process.stdout.close()
+            process.wait()
+            if is_push and rest == "git-receive-pack":
+                fix_unborn_head(repo_dir)
+
+    return Response(stream(), status_code, response_headers, direct_passthrough=True)
 
 
 @app.route("/edit/post/<post_id>", methods=['GET', 'POST'])
@@ -1948,21 +1999,21 @@ def edit_post(post_id):
     post_data = db.postdb.find_one({"_id": post_id})
     if not post_data:
         flash("Post not found.", "danger")
-        return redirect("/")
+        return redirect(url_for('home'))
 
     post = Post(**post_data)
 
     if post.user_id != current_user._id:
         flash("You are not authorized to edit this post.", "danger")
-        return redirect("/")
+        return redirect(url_for('home'))
 
     form = PostForm()
 
     # Populate communities
-    user_groups = db.groupsdb.find({"members": current_user._id})
+    # Only communities where this user is allowed to post
     group_choices = [('account', 'My Account')]
-    for g in user_groups:
-        group_choices.append((g['_id'], f"Group: {g['name']}"))
+    for g in groups_user_can_post_in(current_user._id):
+        group_choices.append((g['_id'], f"Community: {g['name']}"))
     form.post_to.choices = group_choices
 
     if request.method == 'GET':
@@ -1976,12 +2027,13 @@ def edit_post(post_id):
     if form.validate_on_submit():
         content = filter_profanity(form.content.data)
         if len(content) in range(POST_MIN,POST_MAX+1):
+            auto_flag('post', post_id, current_user._id, f"{form.title.data}\n{form.content.data}", url_for('post_view', post_id=post_id))
             # Save current state to edit history before updating
             db.postdb.update_one(
                 {"_id": post_id},
                 {
                     "$set": {
-                        "title": form.title.data,
+                        "title": filter_profanity(form.title.data),
                         "content": content,
                         "visibility": form.visibility.data,
                         "is_draft": form.is_draft.data,
@@ -2003,3 +2055,16 @@ def edit_post(post_id):
 
 # Optional study/quiz section (QUIZ_ENABLED=0 turns it off)
 import quiz
+
+# File sharing (/files and /f/<token>)
+import files
+
+# Moderation team account and site privileges
+from moderation import has_perm, is_team, is_reserved_username, TEAM_ID, auto_flag, name_is_clean
+
+# Communities: public / invite-only groups with chat, files and permissions
+from communities import can_view_group_id, groups_user_can_post_in
+
+# Stories (24 hours) and gallery albums
+from gallery import (media_with_albums, user_albums, album_from_form, add_to_album,
+                     stories_bar, has_active_story)

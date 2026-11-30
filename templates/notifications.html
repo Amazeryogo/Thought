@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-4">
-    <h2 class="mb-4" style="font-family: 'Roboto Slab', serif;">Notifications</h2>
+<div class="container pb-4">
+    <h2 class="mb-4">Notifications</h2>
 
     {% if notifications %}
         <div class="list-group shadow-sm rounded-4 overflow-hidden">
             {% for n in notifications %}
-                <div class="list-group-item list-group-item-action d-flex align-items-center p-3 {% if not n.read %}bg-light border-start border-primary border-4{% endif %}">
+                <div class="list-group-item list-group-item-action d-flex align-items-center p-3 {% if not n.read %}bg-body-tertiary border-start border-primary border-4{% endif %}">
                     <img src="{{ User.avatar(n.sender_id) }}" class="rounded-circle me-3" style="width: 45px; height: 45px; object-fit: cover;">
                     <div class="flex-grow-1">
                         <p class="mb-0">
@@ -26,23 +26,29 @@
                                 wants to follow you.
                                 <div class="mt-2">
                                     <form action="{{ url_for('handle_follow_request', action='accept', user_id=n.sender_id) }}" method="POST" style="display: inline;">
-                                        <button class="btn btn-sm btn-success">Accept</button>
+                                        <button class="btn btn-sm btn-success rounded-pill">Accept</button>
                                     </form>
                                     <form action="{{ url_for('handle_follow_request', action='reject', user_id=n.sender_id) }}" method="POST" style="display: inline;">
-                                        <button class="btn btn-sm btn-outline-danger">Reject</button>
+                                        <button class="btn btn-sm btn-outline-danger rounded-pill">Reject</button>
                                     </form>
                                 </div>
+                            {% elif n.type == 'privileges' %}
+                                updated your privileges. <a href="/settings">See them in Settings</a>.
+                            {% elif n.type == 'group_invite' %}
+                                invited you to join <a href="{{ url_for('group_view', group_id=n.comment_id) }}">{{ (Group.get_by_id(n.comment_id) or {}).name or 'a community' }}</a>.
+                            {% elif n.type == 'group_accept' %}
+                                accepted you into <a href="{{ url_for('group_view', group_id=n.comment_id) }}">{{ (Group.get_by_id(n.comment_id) or {}).name or 'a community' }}</a>.
                             {% elif n.type == 'group_request' %}
                                 wants to join your group <a href="{{ url_for('group_view', group_id=n.comment_id) }}">{{ Group.get_by_id(n.comment_id).name }}</a>.
                                 <div class="mt-2">
-                                    <a href="{{ url_for('group_manage', group_id=n.comment_id) }}" class="btn btn-sm btn-primary">Manage Requests</a>
+                                    <a href="{{ url_for('group_manage', group_id=n.comment_id) }}" class="btn btn-sm btn-dark rounded-pill">Manage Requests</a>
                                 </div>
                             {% endif %}
                         </p>
                         <small class="text-muted">{{ n.timestamp|format_timestamp }}</small>
                     </div>
                     {% if not n.read %}
-                        <span class="badge badge-primary badge-pill">New</span>
+                        <span class="badge rounded-pill text-bg-primary">New</span>
                     {% endif %}
                 </div>
             {% endfor %}

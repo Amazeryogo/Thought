@@ -17,10 +17,11 @@ ENV PORT=8080 \
     IMAGES_PATH=IMAGES/ \
     REPOS_PATH=repos/ \
     QUIZ_PATH=QUIZ/ \
+    FILES_PATH=FILES/ \
     PYTHONUNBUFFERED=1
 
-# Persistent data: database, uploaded images, git repos, quiz files
-VOLUME ["/app/DB", "/app/IMAGES", "/app/repos", "/app/QUIZ"]
+# Persistent data: database, uploaded images, git repos, quiz files, shared files
+VOLUME ["/app/DB", "/app/IMAGES", "/app/repos", "/app/QUIZ", "/app/FILES"]
 
 EXPOSE 8080
 

@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+
+  <div class="card group-chat">
+    <div class="chat-log p-3" id="chatLog" aria-live="polite">
+      <div class="text-center text-body-secondary small py-4" id="chatEmpty">Loading messages…</div>
+    </div>
+    <div class="card-footer p-2">
+      {% if 'chat' in my_perms %}
+      <form id="chatForm" class="d-flex gap-2" autocomplete="off">
+        <input class="form-control rounded-pill" id="chatInput" maxlength="1000" placeholder="Message {{ group.name }}" required>
+        <button class="btn btn-dark btn-plus" title="Send" aria-label="Send"><span class="material-symbols-outlined">send</span></button>
+      </form>
+      <div class="small text-danger px-2 pt-1" id="chatError"></div>
+      {% else %}
+      <p class="small text-body-secondary text-center mb-0 py-2">You can read this chat but the owner hasn't given you permission to send messages.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<style>
+  .group-chat { display: flex; flex-direction: column; height: calc(100vh - 20rem); min-height: 360px; overflow: hidden; }
+  .chat-log { flex: 1; overflow-y: auto; }
+  .chat-msg { max-width: 75%; margin-bottom: .6rem; }
+  .chat-msg .bubble { padding: .5rem .8rem; border-radius: 1rem; background: var(--bs-tertiary-bg); white-space: pre-wrap; word-break: break-word; }
+  .chat-msg.mine { margin-left: auto; text-align: right; }
+  .chat-msg.mine .bubble { background: #1d1d1d; color: #fff; text-align: left; }
+  [data-bs-theme="dark"] .chat-msg.mine .bubble { background: var(--accent); }
+  .chat-msg .meta { font-size: .72rem; color: var(--bs-secondary-color); margin: 0 .4rem .15rem; }
+  .chat-msg .del { border: 0; background: none; color: var(--bs-secondary-color); font-size: .72rem; padding: 0; }
+</style>
+<script>
+(() => {
+  const api = "{{ url_for('group_messages', group_id=group._id) }}";
+  const log = document.getElementById('chatLog'), empty = document.getElementById('chatEmpty');
+  let last = 0;
+  const shown = new Map();
+
+  function render(m) {
+    if (shown.has(m.id)) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'chat-msg' + (m.mine ? ' mine' : '');
+    wrap.dataset.ts = m.ts;
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    if (!m.mine) { const a = document.createElement('a'); a.href = '/' + m.user; a.textContent = m.user; meta.append(a, ' · '); }
+    meta.append(m.time);
+    if (m.can_delete) {
+      const b = document.createElement('button');
+      b.className = 'del ms-1'; b.textContent = 'delete';
+      b.onclick = async () => {
+        if (!confirm('Delete this message?')) return;
+        const r = await fetch(api + '/' + m.id + '/delete', {method: 'POST'});
+        if (r.ok) { wrap.remove(); shown.delete(m.id); }
+      };
+      meta.append(' · ', b);
+    }
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble d-inline-block';
+    bubble.textContent = m.text;  // text only, never HTML
+    wrap.append(meta, bubble);
+    log.append(wrap);
+    shown.set(m.id, wrap);
+    last = Math.max(last, m.ts);
+  }
+
+  async function poll(initial) {
+    try {
+      const r = await fetch(api + (last ? '?after=' + last : ''));
+      if (!r.ok) return;
+      const data = await r.json();
+      const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+      data.messages.forEach(render);
+      if (data.recent_ids) {  // drop messages someone deleted in the last hour
+        const alive = new Set(data.recent_ids), cutoff = Date.now() / 1000 - 3500;
+        for (const [id, el] of shown) {
+          if (!alive.has(id) && Number(el.dataset.ts || 0) > cutoff) { el.remove(); shown.delete(id); }
+        }
+      }
+      empty.textContent = 'No messages yet. Say hello!';
+      empty.hidden = shown.size > 0;
+      if (initial || (atBottom && data.messages.length)) log.scrollTop = log.scrollHeight;
+    } catch (e) {}
+  }
+
+  const form = document.getElementById('chatForm');
+  if (form) form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const input = document.getElementById('chatInput'), err = document.getElementById('chatError');
+    const text = input.value.trim();
+    if (!text) return;
+    err.textContent = '';
+    const r = await fetch(api, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text})});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) { err.textContent = data.error || 'Could not send.'; return; }
+    input.value = '';
+    render(data.message);
+    empty.hidden = true;
+    log.scrollTop = log.scrollHeight;
+  });
+
+  poll(true);
+  setInterval(() => { if (!document.hidden) poll(false); }, 3000);
+})();
+</script>
+{% endblock %}

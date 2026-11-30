@@ -11,3 +11,6 @@ QUIZ
 db_server.log
 secretkey.txt
 openrouterapikey.txt
+FILES
+HOSTING_GUIDE.md
+.env

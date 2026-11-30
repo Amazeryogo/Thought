@@ -1,19 +1,19 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-4">
+<div class="container pb-4">
     <div class="row">
         <div class="col-lg-8">
-            <h2 class="mb-4" style="font-family: 'Roboto Slab', serif;">Explore</h2>
+            <h2 class="mb-4">Explore</h2>
             {% for post in posts %}
                 {% include '_post.html' %}
             {% endfor %}
         </div>
 
         <div class="col-lg-4">
-            <div class="card shadow-sm rounded-4 border-0 mb-4">
+            <div class="card mb-4">
                 <div class="card-body">
-                    <h5 class="card-title" style="font-family: 'Abril Fatface', cursive;">🔥 Trending</h5>
+                    <h5 class="card-title">🔥 Trending</h5>
                     <hr>
                     {% if trending %}
                         <div class="list-group list-group-flush">
@@ -33,9 +33,9 @@
                 </div>
             </div>
 
-            <div class="card shadow-sm rounded-4 border-0">
+            <div class="card">
                 <div class="card-body">
-                    <h5 class="card-title" style="font-family: 'Abril Fatface', cursive;">🤝 Suggested Users</h5>
+                    <h5 class="card-title">🤝 Suggested Users</h5>
                     <hr>
                     {% if suggested %}
                         <div class="list-group list-group-flush">
@@ -45,7 +45,7 @@
                                     <img src="{{ User.avatar(u._id) }}" class="rounded-circle me-2" style="width: 35px; height: 35px; object-fit: cover;">
                                     <h6 class="mb-0"><a href="/{{ u.username }}" class="text-decoration-none">{{ u.username }}</a></h6>
                                 </div>
-                                <button class="btn btn-sm btn-outline-primary rounded-pill follow-btn" data-username="{{ u.username }}">Follow</button>
+                                <button class="btn btn-sm btn-outline-dark rounded-pill follow-btn" data-username="{{ u.username }}">Follow</button>
                             </div>
                         {% endfor %}
                         </div>

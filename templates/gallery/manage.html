@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set album = albums|selectattr('_id', 'equalto', current)|first if current not in ['all', 'unsorted'] else None %}
+<div class="wrap-wide">
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-4">
+    <div class="me-auto">
+      <h1 class="h2 mb-0">Your gallery</h1>
+      <p class="text-body-secondary small mb-0">Group your photos and videos into albums. Albums show up as filters on your profile.</p>
+    </div>
+    <a href="/{{ current_user.username }}" class="btn btn-outline-dark rounded-pill btn-sm">View profile</a>
+    <a href="{{ url_for('upload_content', album=album._id if album else None) }}" class="btn btn-dark btn-plus" title="Upload" aria-label="Upload"><span class="material-symbols-outlined">add</span></a>
+  </div>
+
+  <div class="row g-4">
+    <aside class="col-lg-3">
+      <div class="card"><div class="card-body p-3">
+        <div class="list-group list-group-flush album-nav">
+          <a class="list-group-item list-group-item-action d-flex justify-content-between {{ 'active' if current == 'all' }}" href="{{ url_for('gallery_manage') }}">All media <span>{{ total }}</span></a>
+          <a class="list-group-item list-group-item-action d-flex justify-content-between {{ 'active' if current == 'unsorted' }}" href="{{ url_for('gallery_manage', album='unsorted') }}">Not in an album <span>{{ unsorted }}</span></a>
+          {% for a in albums %}
+          <a class="list-group-item list-group-item-action d-flex justify-content-between {{ 'active' if current == a._id }}" href="{{ url_for('gallery_manage', album=a._id) }}"><span class="text-truncate">{{ a.name }}</span> <span>{{ a.count }}</span></a>
+          {% endfor %}
+        </div>
+        <form action="{{ url_for('album_new') }}" method="POST" class="mt-3">
+          <div class="input-group input-group-sm">
+            <input class="form-control" name="name" maxlength="60" placeholder="New album" required>
+            <button class="btn btn-dark" title="Create album"><span class="material-symbols-outlined fs-6 align-middle">add</span></button>
+          </div>
+        </form>
+      </div></div>
+    </aside>
+
+    <div class="col-lg-9">
+      {% if album %}
+      <div class="card mb-3"><div class="card-body p-3">
+        <form action="{{ url_for('album_update', album_id=album._id) }}" method="POST" class="row g-2 align-items-end">
+          <div class="col-md-4"><label class="form-label small mb-1">Album name</label><input class="form-control form-control-sm" name="name" value="{{ album.name }}" maxlength="60" required></div>
+          <div class="col-md-5"><label class="form-label small mb-1">Description</label><input class="form-control form-control-sm" name="description" value="{{ album.description }}" maxlength="300"></div>
+          <div class="col-md-3 d-flex gap-2"><button class="btn btn-sm btn-dark rounded-pill flex-grow-1">Save</button></div>
+        </form>
+        <form action="{{ url_for('album_delete', album_id=album._id) }}" method="POST" class="mt-2" onsubmit="return confirm(this.dataset.confirm)" data-confirm="Delete the album {{ album.name }}? Its photos and videos stay in your gallery.">
+          <button class="btn btn-link btn-sm text-danger p-0">Delete album</button>
+        </form>
+      </div></div>
+      {% endif %}
+
+      {% if items %}
+      <form action="{{ url_for('gallery_bulk') }}" method="POST" id="bulkForm">
+        <input type="hidden" name="back" value="{{ request.full_path }}">
+        <div class="bulk-bar card mb-3"><div class="card-body p-2 d-flex flex-wrap align-items-center gap-2">
+          <div class="form-check ms-2 me-2">
+            <input class="form-check-input" type="checkbox" id="selectAll">
+            <label class="form-check-label small" for="selectAll"><span id="selCount">0</span> selected</label>
+          </div>
+          <select class="form-select form-select-sm" name="album_id" id="bulkAlbum" style="width: auto;">
+            {% for a in albums %}<option value="{{ a._id }}" {{ 'selected' if album and a._id == album._id }}>{{ a.name }}</option>{% endfor %}
+            <option value="__new__" {{ 'selected' if not albums }}>New album…</option>
+          </select>
+          <input class="form-control form-control-sm" name="new_album" id="bulkNew" maxlength="60" placeholder="Album name" style="width: 10rem;" {{ '' if not albums else 'hidden' }}>
+          <button class="btn btn-sm btn-dark rounded-pill" name="action" value="add">Add to album</button>
+          {% if album %}<button class="btn btn-sm btn-outline-dark rounded-pill" name="action" value="remove">Remove from this album</button>{% endif %}
+          <button class="btn btn-sm btn-outline-danger rounded-pill ms-auto" name="action" value="delete" onclick="return confirm('Delete the selected photos and videos for good?')">Delete</button>
+        </div></div>
+
+        <div class="manage-grid">
+          {% for i in items %}
+          <label class="manage-tile">
+            <input type="checkbox" class="form-check-input pick" name="items" value="{{ i.name }}">
+            {% if i.kind == 'video' %}
+            <video src="{{ url_for('render_image', userid=current_user._id, imageuid=i.name) }}#t=0.1" preload="metadata" muted></video>
+            <span class="kind material-symbols-outlined">movie</span>
+            {% else %}
+            <img src="{{ url_for('render_image', userid=current_user._id, imageuid=i.name) }}" alt="" loading="lazy">
+            {% endif %}
+            {% if i.albums %}<span class="in-albums">{{ i.albums|length }} album{{ 's' if i.albums|length != 1 }}</span>{% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </form>
+      {% else %}
+      <div class="text-center text-body-secondary py-5">
+        <span class="material-symbols-outlined display-4">photo_library</span>
+        <p class="mt-2">{{ 'This album is empty. Select items under All media and add them here.' if album else 'Nothing here yet.' }} <a href="{{ url_for('upload_content', album=album._id if album else None) }}">Upload</a></p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<style>
+  .album-nav .list-group-item { border: 0; border-radius: .6rem; font-size: .9rem; }
+  .album-nav .list-group-item.active { background: #1d1d1d; color: #fff; }
+  [data-bs-theme="dark"] .album-nav .list-group-item.active { background: var(--accent); }
+  .bulk-bar { position: sticky; top: 4.5rem; z-index: 5; }
+  .manage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .6rem; }
+  .manage-tile { position: relative; aspect-ratio: 1; border-radius: .75rem; overflow: hidden; cursor: pointer; background: #000; outline: 3px solid transparent; transition: outline-color .15s; }
+  .manage-tile img, .manage-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .manage-tile .pick { position: absolute; top: .5rem; left: .5rem; z-index: 2; width: 1.2rem; height: 1.2rem; }
+  .manage-tile:has(.pick:checked) { outline-color: var(--accent); }
+  .manage-tile:has(.pick:checked) img, .manage-tile:has(.pick:checked) video { opacity: .75; }
+  .manage-tile .kind { position: absolute; top: .4rem; right: .5rem; color: #fff; text-shadow: 0 1px 3px #000; }
+  .manage-tile .in-albums { position: absolute; bottom: .4rem; left: .4rem; font-size: .7rem; background: rgba(0,0,0,.6); color: #fff; border-radius: 999px; padding: .05rem .5rem; }
+</style>
+<script>
+(() => {
+  const picks = [...document.querySelectorAll('.pick')], all = document.getElementById('selectAll');
+  const count = () => { const n = picks.filter(p => p.checked).length; document.getElementById('selCount').textContent = n; if (all) all.checked = n && n === picks.length; };
+  picks.forEach(p => p.addEventListener('change', count));
+  all?.addEventListener('change', () => { picks.forEach(p => p.checked = all.checked); count(); });
+  const sel = document.getElementById('bulkAlbum'), name = document.getElementById('bulkNew');
+  sel?.addEventListener('change', () => { name.hidden = sel.value !== '__new__'; });
+})();
+</script>
+{% endblock %}

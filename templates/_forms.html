@@ -1,0 +1,26 @@
+{# Bootstrap 5 replacements for flask_bootstrap's wtf.form_field / wtf.quick_form #}
+
+{% macro render_field(field, class_='') %}
+  {% if field.type in ('CSRFTokenField', 'HiddenField') %}
+    {{ field() }}
+  {% elif field.type == 'SubmitField' %}
+    {{ field(class=class_ or 'btn btn-dark rounded-pill w-100 mt-2') }}
+  {% elif field.type == 'BooleanField' %}
+    <div class="form-check mb-3">
+      {{ field(class='form-check-input' ~ (' is-invalid' if field.errors else '')) }}
+      {{ field.label(class='form-check-label') }}
+      {% for e in field.errors %}<div class="invalid-feedback">{{ e }}</div>{% endfor %}
+    </div>
+  {% else %}
+    <div class="mb-3">
+      {{ field.label(class='form-label') }}
+      {% set base = 'form-select' if field.type == 'SelectField' else 'form-control' %}
+      {{ field(class=base ~ (' is-invalid' if field.errors else ''), **kwargs) }}
+      {% for e in field.errors %}<div class="invalid-feedback">{{ e }}</div>{% endfor %}
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro quick_form(form) %}
+  {% for field in form %}{{ render_field(field) }}{% endfor %}
+{% endmacro %}

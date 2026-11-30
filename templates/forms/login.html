@@ -1,20 +1,21 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-5">
+<div class="container pb-5">
     <div class="row justify-content-center">
         <div class="col-md-6 col-lg-5">
-            <div class="card shadow rounded-4">
-                <div class="card-body">
-                    <h2 class="text-center mb-4" style="font-family: 'Abril Fatface', cursive;">
+            <div class="card">
+                <div class="card-body p-4">
+                    <h2 class="text-center mb-4">
                         Sign In
                         <small class="d-block mt-2 fs-6">or <a href="/register">Sign Up</a></small>
                     </h2>
 
                     <form action="" method="post">
-                        {% import "bootstrap/wtf.html" as wtf %}
-                        {{ wtf.quick_form(form, button_map={'submit': 'primary'}) }}
+                        {% import "_forms.html" as wtf %}
+                        {{ wtf.quick_form(form) }}
                     </form>
+                    <p class="text-center small mt-3 mb-0"><a href="{{ url_for('request_reset_password') }}">Forgot your password?</a></p>
                 </div>
             </div>
         </div>

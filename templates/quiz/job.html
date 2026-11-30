@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "quiz/_nav.html" %}
+  <div class="card"><div class="card-body p-5 text-center">
+    <div class="spinner-border mb-3" style="color: var(--accent);" role="status"></div>
+    <h1 class="h4">Writing {{ job.count }} questions…</h1>
+    <p class="text-body-secondary mb-1">{{ job.title }}</p>
+    <p class="small text-body-secondary mb-0">This usually takes under a minute. You can leave this page; the quiz will be on your Study dashboard when it's ready. <span id="elapsed"></span></p>
+  </div></div>
+</div>
+<script>
+(() => {
+  const started = Date.now() - {{ elapsed }} * 1000;
+  const url = {{ url_for('quiz_job', job_id=job._id, format='json')|tojson }};
+  async function poll() {
+    document.getElementById('elapsed').textContent = '(' + Math.round((Date.now() - started) / 1000) + 's)';
+    try {
+      const r = await fetch(url);
+      const j = await r.json();
+      if (j.status !== 'pending') { location.href = {{ url_for('quiz_job', job_id=job._id)|tojson }}; return; }
+    } catch (e) {}
+    setTimeout(poll, 2000);
+  }
+  poll();
+})();
+</script>
+{% endblock %}

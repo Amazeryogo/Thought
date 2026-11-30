@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% if locked %}
+  <div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+      <div class="card">
+        <div class="card-body p-4 text-center">
+          <div class="feature-icon mx-auto mb-3"><span class="material-symbols-outlined">key</span></div>
+          <h2 class="h4 mb-1">{{ rec.name }}</h2>
+          <p class="text-body-secondary mb-4">This file is password protected.</p>
+          <form method="post" class="text-start">
+            <label class="form-label" for="pw">Password</label>
+            <input type="password" class="form-control mb-3 {{ 'is-invalid' if error }}" name="password" id="pw" required autofocus>
+            {% if error %}<div class="text-danger small mb-3">{{ error }}</div>{% endif %}
+            <button class="btn btn-dark rounded-pill w-100" type="submit">Unlock</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  {% set raw = url_for('file_raw', token=rec.token) %}
+  <div class="card mb-4">
+    <div class="card-body p-4 d-flex flex-wrap align-items-center gap-3">
+      <div class="feature-icon"><span class="material-symbols-outlined">{{ file_icon(rec) }}</span></div>
+      <div class="grow flex-grow-1 min-w-0">
+        <h2 class="h4 mb-0 text-truncate">{{ rec.name }}</h2>
+        <div class="small text-body-secondary">
+          {{ rec.ext|upper }} · {{ rec.size|filesize }}
+          {% if owner %} · shared by <a href="/{{ owner }}">{{ owner }}</a>{% endif %}
+          · {{ rec.uploaded_at|format_timestamp }}
+        </div>
+      </div>
+      <div class="d-flex gap-2">
+        {% if is_owner %}
+        <a class="btn btn-outline-dark rounded-pill px-3" href="{{ url_for('files') }}">Manage</a>
+        {% endif %}
+        {% if inline %}
+        <a class="btn btn-outline-dark rounded-pill px-3" href="{{ raw }}" target="_blank" rel="noopener">Open</a>
+        {% endif %}
+        <a class="btn btn-dark rounded-pill px-3" href="{{ raw }}?dl=1">
+          <span class="material-symbols-outlined me-1 fs-5">download</span>Download
+        </a>
+      </div>
+    </div>
+    {% if is_owner %}
+    <div class="card-footer small text-body-secondary">
+      {% if rec.visibility == 'private' %}Only you can see this file. Make it protected or public on the Files page to share it.
+      {% elif rec.visibility == 'protected' %}Anyone with this link and the password can open it.
+      {% else %}Anyone with this link can open it, no account needed.{% endif %}
+      · {{ rec.views }} views · {{ rec.downloads }} downloads
+    </div>
+    {% endif %}
+  </div>
+
+  {% if inline %}
+  <div class="card overflow-hidden">
+    {% if rec.kind == 'pdf' or rec.kind == 'text' %}
+      <iframe src="{{ raw }}" title="{{ rec.name }}" class="w-100 d-block border-0 file-frame"></iframe>
+    {% elif rec.kind == 'image' %}
+      <div class="p-3 text-center bg-body-tertiary"><img src="{{ raw }}" alt="{{ rec.name }}" class="img-fluid rounded-3" style="max-height: 80vh;"></div>
+    {% elif rec.kind == 'video' %}
+      <video src="{{ raw }}" controls class="w-100 d-block bg-black" style="max-height: 80vh;"></video>
+    {% elif rec.kind == 'audio' %}
+      <div class="p-4"><audio src="{{ raw }}" controls class="w-100"></audio></div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="card">
+    <div class="card-body text-center text-body-secondary py-5">
+      <span class="material-symbols-outlined display-4">{{ file_icon(rec) }}</span>
+      <p class="mt-2 mb-0">{{ rec.ext|upper }} files can't be previewed here. Download it to open it.</p>
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

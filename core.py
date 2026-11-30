@@ -25,9 +25,15 @@ def inject_globals():
 
 app.config['MAIL_SERVER'] = os.environ.get('MAIL_SERVER', 'smtp.googlemail.com')
 app.config['MAIL_PORT'] = int(os.environ.get('MAIL_PORT', 587))
-app.config['MAIL_USE_TLS'] = os.environ.get('MAIL_USE_TLS', 'true').lower() in ['true', 'on', '1']
+app.config['MAIL_USE_SSL'] = os.environ.get('MAIL_USE_SSL', 'false').lower() in ['true', 'on', '1']
+app.config['MAIL_USE_TLS'] = (not app.config['MAIL_USE_SSL']) and os.environ.get('MAIL_USE_TLS', 'true').lower() in ['true', 'on', '1']
 app.config['MAIL_USERNAME'] = os.environ.get('MAIL_USERNAME')
 app.config['MAIL_PASSWORD'] = os.environ.get('MAIL_PASSWORD')
+app.config['MAIL_DEFAULT_SENDER'] = os.environ.get('MAIL_DEFAULT_SENDER') or app.config['MAIL_USERNAME']
+# Without SMTP credentials, reset links are written to the server log instead of emailed
+app.config['MAIL_CONFIGURED'] = bool(app.config['MAIL_USERNAME'] and app.config['MAIL_PASSWORD'])
+# Public address used in emailed links (e.g. https://thought.example.com); defaults to the request's host
+app.config['PUBLIC_URL'] = os.environ.get('PUBLIC_URL', '').rstrip('/')
 mail = Mail(app)
 app.config['FAVICON'] = 'favicon.ico'
 app.config['JWT_SECRET'] = os.environ.get("JWT_SECRET", SECRET_KEY)

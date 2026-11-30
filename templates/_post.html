@@ -1,89 +1,90 @@
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&display=swap" rel="stylesheet">
-
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&display=swap" rel="stylesheet">
-
-<div class="card shadow-sm border-0 rounded-4 mx-auto mb-4" style="max-width: 750px;" data-post-id="{{ post._id }}">
+<div class="card post-card mx-auto mb-4" data-post-id="{{ post._id }}" style="animation-delay: {{ [loop.index0 if loop is defined else 0, 8]|min * 60 }}ms">
   <div class="card-body p-4">
 
-    <h2 class="card-title fw-bold text-dark mb-1" style="font-family: 'Libre Baskerville', serif;">{{ post.title }}</h2>
-    <p class="card-subtitle mb-3">
-      by <a href="/{{post.username}}" class="text-decoration-none text-primary fw-semibold">{{ post.username }}</a>
+    <h2 class="card-title h3 mb-1"><a href="{{ url_for('post_view', post_id=post._id) }}">{{ post.title }}</a></h2>
+    {% set author_user = User.get_by_id(post.user_id) if post.user_id and not post.username else None %}
+    {% set author = post.username or (author_user.username if author_user else '') %}
+    <p class="card-subtitle mb-3 text-body-secondary">
+      by <a href="/{{ author }}" class="fw-semibold text-decoration-none">{{ author }}</a>{% set badge = user_badge(post.user_id) %}{% include "_badge.html" %}
     </p>
 
-    <div class="card-text text-secondary mb-4 fs-6 post-content-wrapper" style="line-height: 1.6;">
+    <div class="card-text mb-4 post-content-wrapper">
       {{ post | render_post_content | safe }}
     </div>
 
     {% if post.poll %}
-    <div class="poll-wrapper mb-4 p-3 bg-light rounded-3" id="poll-{{ post._id }}" style="color: #333;">
-        <h6 class="mb-3">Poll</h6>
-        {% set poll_ns = namespace(total_voters=0) %}
-        {% for o in post.poll.options %}{% set poll_ns.total_voters = poll_ns.total_voters + (o.get('voters', [])|length) %}{% endfor %}
+    <div class="poll-wrapper mb-4 p-3 bg-body-tertiary rounded-4" id="poll-{{ post._id }}">
+        {% set multiple = post.poll.get('multiple') %}
+        <div class="eyebrow mb-2">Poll{% if multiple %} · choose any{% endif %}</div>
+        {% set poll_ns = namespace(votes=0, people=[]) %}
+        {% for o in post.poll.options %}
+            {% set poll_ns.votes = poll_ns.votes + (o.get('voters', [])|length) %}
+            {% set poll_ns.people = poll_ns.people + o.get('voters', []) %}
+        {% endfor %}
+        {% set people = poll_ns.people|unique|list|length %}
+        {% set voted = current_user._id in poll_ns.people %}
+        {# Percent of votes for single-choice polls, percent of people for multiple-choice ones #}
+        {% set total = people if multiple else poll_ns.votes %}
         {% for opt in post.poll.options %}
             {% set voters = opt.get('voters', []) %}
-            {% set total_voters = poll_ns.total_voters %}
             <div class="mb-2">
-                <button class="btn btn-outline-primary btn-block text-left poll-option {% if current_user._id in voters %}active{% endif %}"
+                <button class="btn btn-outline-dark rounded-pill w-100 poll-option {% if current_user._id in voters %}active{% endif %}"
                         data-post-id="{{ post._id }}"
                         data-index="{{ loop.index0 }}"
-                        {% if current_user._id in voters or user == current_user %}disabled{% endif %}>
-                    {{ opt.text }}
-                    <span class="float-right poll-percent">
-                        {% if total_voters > 0 %}{{ (voters|length / total_voters * 100)|round|int }}%{% else %}0%{% endif %}
+                        {% if current_user._id in voters or (voted and not multiple) %}disabled{% endif %}>
+                    <span>{{ opt.text }}</span>
+                    <span class="poll-percent">
+                        {% if total > 0 %}{{ (voters|length / total * 100)|round|int }}%{% else %}0%{% endif %}
                     </span>
                 </button>
             </div>
         {% endfor %}
-        <small class="text-muted">{{ poll_ns.total_voters }} votes</small>
+        <small class="text-body-secondary">{% if multiple %}{{ people }} {{ 'person' if people == 1 else 'people' }} voted{% else %}{{ poll_ns.votes }} {{ 'vote' if poll_ns.votes == 1 else 'votes' }}{% endif %}</small>
     </div>
     {% endif %}
 
-    <hr class="my-3 text-muted opacity-25">
+    <div class="d-flex justify-content-between align-items-center pt-3 border-top">
 
-    <div class="d-flex justify-content-between align-items-center">
+      <small class="text-body-secondary">{{ post.timestamp }}</small>
 
-      <small class="text-muted">{{ post.timestamp }}</small>
-
-      <div class="d-flex align-items-center gap-3">
+      <div class="d-flex align-items-center gap-3 post-actions">
         {% if user == current_user %}
-          <a href="{{ url_for('edit_post', post_id=post._id) }}" class="text-decoration-none text-secondary" title="Edit Post">
-            <span class="material-symbols-outlined align-middle">edit</span>
+          <a href="{{ url_for('edit_post', post_id=post._id) }}" title="Edit Post">
+            <span class="material-symbols-outlined">edit</span>
           </a>
-          <a href="{{ url_for('post_view', post_id=post._id) }}" class="text-decoration-none text-primary" title="View Comments">
-            <span class="material-symbols-outlined align-middle">add_comment</span>
+          <a href="{{ url_for('post_view', post_id=post._id) }}" title="View Comments">
+            <span class="material-symbols-outlined">add_comment</span>
           </a>
-          <a href="/deletepost?post_id={{post._id}}" onclick="return confirmDelete()" class="text-decoration-none text-danger" title="Delete Post">
-            <span class="material-symbols-outlined align-middle">cancel</span>
+          <a href="/deletepost?post_id={{post._id}}" onclick="return confirmDelete()" class="text-danger" title="Delete Post">
+            <span class="material-symbols-outlined">cancel</span>
           </a>
         {% else %}
-          <div class="d-flex align-items-center gap-2">
-            <span class="like-btn material-symbols-outlined text-success action-icon" data-id="{{ post._id }}" style="cursor: pointer;" title="Like">thumb_up</span>
-            <span id="like-count-{{ post._id }}" class="fw-bold text-dark">{{ post.likes }}</span>
+          {% if can('remove_content') %}
+          <form action="{{ url_for('remove_content', kind='post', target_id=post._id) }}" method="post" class="d-inline" onsubmit="return confirm('Remove this post as a moderator?')">
+            <button type="submit" class="btn btn-link p-0 border-0 text-danger" title="Remove post (moderator)"><span class="material-symbols-outlined">remove_moderator</span></button>
+          </form>
+          {% endif %}
+          <div class="d-flex align-items-center gap-1">
+            <span class="like-btn material-symbols-outlined action-icon" data-id="{{ post._id }}" title="Like">thumb_up</span>
+            <span id="like-count-{{ post._id }}" class="fw-bold">{{ post.likes }}</span>
           </div>
-          <div class="d-flex align-items-center gap-2">
-            <span class="dislike-btn material-symbols-outlined text-danger action-icon" data-id="{{ post._id }}" style="cursor: pointer;" title="Dislike">thumb_down</span>
-            <span id="dislike-count-{{ post._id }}" class="fw-bold text-dark">{{ post.dislikes }}</span>
+          <div class="d-flex align-items-center gap-1">
+            <span class="dislike-btn material-symbols-outlined action-icon" data-id="{{ post._id }}" title="Dislike">thumb_down</span>
+            <span id="dislike-count-{{ post._id }}" class="fw-bold">{{ post.dislikes }}</span>
           </div>
-          <a href="{{ url_for('post_view', post_id=post._id) }}" class="text-decoration-none text-secondary" title="View Comments">
-            <span class="material-symbols-outlined align-middle">add_comment</span>
+          <a href="{{ url_for('post_view', post_id=post._id) }}" title="View Comments">
+            <span class="material-symbols-outlined">add_comment</span>
           </a>
 
-          <form action="{{ url_for('repost', post_id=post._id) }}" method="post" style="display: inline;">
-            <button type="submit" class="btn btn-link p-0 text-info" title="Repost">
-                <span class="material-symbols-outlined align-middle">repeat</span>
+          <form action="{{ url_for('repost', post_id=post._id) }}" method="post" class="d-inline">
+            <button type="submit" class="btn btn-link p-0 border-0" title="Repost">
+                <span class="material-symbols-outlined">repeat</span>
             </button>
           </form>
 
-          <span class="bookmark-btn material-symbols-outlined text-warning action-icon"
+          <span class="bookmark-btn material-symbols-outlined action-icon"
                 data-id="{{ post._id }}"
-                style="cursor: pointer;"
-                title="Bookmark">
-                {% if post._id in current_user.json().get('bookmarks', []) %}bookmark_added{% else %}bookmark{% endif %}
-          </span>
+                title="Bookmark">{% if post._id in current_user.json().get('bookmarks', []) %}bookmark_added{% else %}bookmark{% endif %}</span>
         {% endif %}
       </div>
 
@@ -91,21 +92,3 @@
 
   </div>
 </div>
-
-<style>
-  .post-content-wrapper img {
-    max-width: 100%;
-    height: auto;
-    border-radius: 8px;
-    margin-top: 12px;
-    margin-bottom: 12px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-  }
-</style>
-
-<link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0/css/bootstrap.min.css"
-      integrity="sha384-Gn5384xqQ1aoWXA+058RXPxPg6fy4IWvTNh0E263XmFcJlSAwiGgFAW/dAiS6JXm"
-      crossorigin="anonymous">
-<script src="{{ url_for('static', filename='js/_post.js') }}"></script>
-
-

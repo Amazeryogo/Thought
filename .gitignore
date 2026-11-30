@@ -9,3 +9,10 @@ DB/
 db_server.log
 openrouterapikey.txt
 /QUIZ/
+/FILES/
+
+# Personal self-hosting notes
+HOSTING_GUIDE.md
+.env
+docker-compose.override.yml
+.DS_Store

@@ -49,12 +49,12 @@ document.addEventListener("DOMContentLoaded", function () {
                     galleryModalBody.innerHTML = `
                         <img src="${src}" class="img-fluid rounded" style="max-height: 80vh;" alt="Preview">`;
                 }
-                $(galleryModalEl).modal('show');
+                bootstrap.Modal.getOrCreateInstance(galleryModalEl).show();
             });
         });
 
         // Clear content when modal is closed to stop video audio
-        $(galleryModalEl).on('hidden.bs.modal', function () {
+        galleryModalEl.addEventListener('hidden.bs.modal', function () {
             galleryModalBody.innerHTML = '';
         });
     }
@@ -91,7 +91,7 @@ function openFollowModal(username, type) {
                 }
                 document.getElementById('followModalLabel').textContent = type.charAt(0).toUpperCase() + type.slice(1);
                 document.getElementById('followList').innerHTML = html;
-                $('#followModal').modal('show');
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('followModal')).show();
             } else {
                 alert("Could not load data.");
             }

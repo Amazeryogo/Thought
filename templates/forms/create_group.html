@@ -1,26 +1,34 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-5">
-    <div class="row justify-content-center">
-        <div class="col-md-6">
-            <div class="card shadow rounded-4">
-                <div class="card-body">
-                    <h2 class="mb-4">Create Group</h2>
-                    <form method="POST">
-                        <div class="mb-3">
-                            <label class="form-label">Group Name</label>
-                            <input type="text" name="name" class="form-control" required>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">Description</label>
-                            <textarea name="description" class="form-control" rows="3"></textarea>
-                        </div>
-                        <button type="submit" class="btn btn-primary w-100">Create</button>
-                    </form>
-                </div>
+<div class="wrap">
+  <div class="row justify-content-center">
+    <div class="col-md-8 col-lg-7">
+      <div class="card"><div class="card-body p-4">
+        <h1 class="h3 mb-4">Create a community</h1>
+        <form method="POST">
+          <div class="mb-3"><label class="form-label" for="name">Name</label><input id="name" name="name" class="form-control" maxlength="60" required autofocus></div>
+          <div class="mb-3"><label class="form-label" for="description">Description</label><textarea id="description" name="description" class="form-control" rows="3" maxlength="500"></textarea></div>
+          <label class="form-label d-block">Who can join</label>
+          <div class="row g-2 mb-3">
+            <div class="col-sm-6">
+              <input type="radio" class="btn-check" name="visibility" id="v-public" value="public" checked>
+              <label class="btn btn-outline-dark w-100 text-start p-3 rounded-4" for="v-public"><strong class="d-block">Public</strong><span class="small">Anyone can join and read posts.</span></label>
             </div>
-        </div>
+            <div class="col-sm-6">
+              <input type="radio" class="btn-check" name="visibility" id="v-invite" value="invite">
+              <label class="btn btn-outline-dark w-100 text-start p-3 rounded-4" for="v-invite"><strong class="d-block">Invite only</strong><span class="small">People join with an invite. Only members see anything.</span></label>
+            </div>
+          </div>
+          <div class="form-check mb-4">
+            <input class="form-check-input" type="checkbox" name="allow_requests" id="allowReq" checked>
+            <label class="form-check-label" for="allowReq">Invite only: let people request to join</label>
+          </div>
+          <button class="btn btn-dark rounded-pill w-100">Create</button>
+          <p class="small text-body-secondary mt-3 mb-0">Every community gets posts, a group chat and shared files. You can change who can do what from Manage later.</p>
+        </form>
+      </div></div>
     </div>
+  </div>
 </div>
 {% endblock %}

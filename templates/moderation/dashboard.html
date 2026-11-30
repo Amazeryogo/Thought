@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  <div class="d-flex align-items-center gap-2 mb-1">
+    <span class="material-symbols-outlined fs-2" style="color: var(--accent);">shield_person</span>
+    <h1 class="h2 mb-0">Moderation</h1>
+  </div>
+  <p class="text-body-secondary mb-3">
+    {% if team %}You're signed in as the {{ TEAM_NAME }}.{% else %}Privileges granted to you by the {{ TEAM_NAME }}.{% endif %}
+  </p>
+
+  <ul class="nav study-tabs mb-4">
+    {% if 'review_reports' in mine %}<li class="nav-item"><a class="nav-link {{ 'active' if tab == 'reports' }}" href="?tab=reports">Reports{% if pending is defined and pending %} <span class="badge text-bg-danger rounded-pill">{{ pending }}</span>{% endif %}</a></li>{% endif %}
+    {% if 'ban_users' in mine %}<li class="nav-item"><a class="nav-link {{ 'active' if tab == 'users' }}" href="?tab=users">Users</a></li>{% endif %}
+    {% if team %}<li class="nav-item"><a class="nav-link {{ 'active' if tab == 'team' }}" href="?tab=team">Privileges</a></li>{% endif %}
+    <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'log' }}" href="?tab=log">Log</a></li>
+  </ul>
+
+  {% if tab == 'reports' %}
+  <div class="d-flex gap-2 mb-3">
+    {% for s in ['pending', 'resolved', 'dismissed'] %}
+    <a href="?tab=reports&status={{ s }}" class="btn btn-sm rounded-pill {{ 'btn-dark' if status == s else 'btn-outline-dark' }}">{{ s|capitalize }}</a>
+    {% endfor %}
+  </div>
+  <div class="card overflow-hidden">
+    <div class="list-group list-group-flush">
+      {% for r in reports %}
+      <div class="list-group-item p-3">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <span class="badge text-bg-dark text-uppercase">{{ r.type }}</span>
+          {% if r.link %}<a href="{{ r.link }}" class="small">Open {{ r.type }}</a>{% else %}<span class="small text-body-secondary">already removed</span>{% endif %}
+          <span class="ms-auto small text-body-secondary">by {{ r.reporter }} · {{ r.timestamp|format_timestamp if r.timestamp else '' }}</span>
+        </div>
+        <p class="mb-2">{% if r.auto %}<span class="badge text-bg-warning me-1">Auto</span>{% endif %}{{ r.reason }}{% if r.author %} <span class="small text-body-secondary">Written by <a href="/{{ r.author }}">{{ r.author }}</a>.</span>{% endif %}</p>
+        {% if r.excerpt %}<blockquote class="small bg-body-tertiary rounded-3 p-2 mb-2">{{ r.excerpt }}</blockquote>{% endif %}
+        {% if r.original %}<details class="small mb-2"><summary class="text-body-secondary">Show original text</summary><div class="p-2">{{ r.original }}</div></details>{% endif %}
+        {% if status == 'pending' %}
+        <div class="d-flex gap-2">
+          {% if 'ban_users' in mine and r.author %}
+          <form method="POST" action="{{ url_for('ban_user', user_id=r.author_id) }}" onsubmit="return confirm(this.dataset.confirm)" data-confirm="Ban {{ r.author }}?">
+            <button class="btn btn-sm btn-outline-danger rounded-pill">Ban {{ r.author }}</button>
+          </form>
+          {% endif %}
+          {% if 'remove_content' in mine and r.type in ['post', 'comment', 'message', 'group_message'] %}
+          <form method="POST" action="{{ url_for('resolve_report', report_id=r._id, action='remove') }}" onsubmit="return confirm('Remove this {{ r.type }}?')">
+            <button class="btn btn-sm btn-dark rounded-pill">Remove {{ r.type }}</button>
+          </form>
+          {% endif %}
+          <form method="POST" action="{{ url_for('resolve_report', report_id=r._id, action='dismiss') }}">
+            <button class="btn btn-sm btn-outline-dark rounded-pill">Dismiss</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="list-group-item text-center text-body-secondary py-5">No {{ status }} reports.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% elif tab == 'users' %}
+  <form class="d-flex gap-2 mb-3" method="GET">
+    <input type="hidden" name="tab" value="users">
+    <input class="form-control rounded-pill" name="q" value="{{ q }}" placeholder="Search usernames">
+    <button class="btn btn-dark rounded-pill px-3">Search</button>
+    <a class="btn btn-outline-dark rounded-pill text-nowrap" href="?tab=users&banned=1">Banned</a>
+  </form>
+  <div class="card overflow-hidden">
+    <div class="list-group list-group-flush">
+      {% for u in users %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <img src="{{ User.avatar(u._id) }}" class="avatar" style="width: 32px; height: 32px;" alt="">
+        <a href="/{{ u.username }}" class="fw-bold">{{ u.username }}</a>
+        {% if u.is_banned %}<span class="badge text-bg-danger">Banned</span>{% endif %}
+        {% if u.permissions %}<span class="badge text-bg-secondary">Staff</span>{% endif %}
+        <form method="POST" action="{{ url_for('ban_user', user_id=u._id) }}" class="ms-auto"
+              onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ 'Unban' if u.is_banned else 'Ban' }} {{ u.username }}?">
+          <input type="hidden" name="action" value="{{ 'unban' if u.is_banned else 'ban' }}">
+          <button class="btn btn-sm rounded-pill {{ 'btn-outline-dark' if u.is_banned else 'btn-outline-danger' }}">{{ 'Unban' if u.is_banned else 'Ban' }}</button>
+        </form>
+      </div>
+      {% else %}
+      <div class="list-group-item text-center text-body-secondary py-4">No users found.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% elif tab == 'team' %}
+  {% macro priv_form(u) %}
+  <form method="POST" action="{{ url_for('set_privileges', user_id=u._id) }}" class="mt-2">
+    <div class="d-flex flex-wrap gap-3 mb-2">
+      {% for key, info in PERMISSIONS.items() %}
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="perm" value="{{ key }}" id="p-{{ u._id }}-{{ key }}" {{ 'checked' if key in (u.permissions or []) or u.is_admin }}>
+        <label class="form-check-label small" for="p-{{ u._id }}-{{ key }}" title="{{ info[1] }}">{{ info[0] }}</label>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <button class="btn btn-sm btn-dark rounded-pill">Save</button>
+      {% for name in presets %}<button class="btn btn-sm btn-outline-dark rounded-pill" name="preset" value="{{ name }}">Make {{ name|lower }}</button>{% endfor %}
+      {% if u.permissions or u.is_admin %}<button class="btn btn-sm btn-outline-danger rounded-pill" name="preset" value="none">Remove all</button>{% endif %}
+    </div>
+  </form>
+  {% endmacro %}
+
+  <div class="card mb-4">
+    <div class="card-body p-4">
+      <h2 class="h5">Grant privileges</h2>
+      <form class="d-flex gap-2" method="GET">
+        <input type="hidden" name="tab" value="team">
+        <input class="form-control rounded-pill" name="q" value="{{ q }}" placeholder="Find a user by username" autofocus>
+        <button class="btn btn-dark rounded-pill px-3">Find</button>
+      </form>
+      {% for u in found %}
+      <div class="border-top pt-3 mt-3">
+        <div class="d-flex align-items-center gap-2"><img src="{{ User.avatar(u._id) }}" class="avatar" style="width: 28px; height: 28px;" alt=""><a href="/{{ u.username }}" class="fw-bold">{{ u.username }}</a></div>
+        {{ priv_form(u) }}
+      </div>
+      {% else %}{% if q %}<p class="text-body-secondary small mt-3 mb-0">No users match "{{ q }}".</p>{% endif %}{% endfor %}
+    </div>
+  </div>
+
+  <h2 class="h5">People with privileges</h2>
+  <div class="card overflow-hidden">
+    <div class="list-group list-group-flush">
+      {% for u in staff %}
+      <div class="list-group-item p-3">
+        <div class="d-flex align-items-center gap-2"><img src="{{ User.avatar(u._id) }}" class="avatar" style="width: 28px; height: 28px;" alt=""><a href="/{{ u.username }}" class="fw-bold">{{ u.username }}</a></div>
+        {{ priv_form(u) }}
+      </div>
+      {% else %}
+      <div class="list-group-item text-center text-body-secondary py-4">Nobody has privileges yet. Find a user above to grant some.</div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="small text-body-secondary mt-3">
+    {% for key, info in PERMISSIONS.items() %}<div><strong>{{ info[0] }}</strong>: {{ info[1] }}</div>{% endfor %}
+  </div>
+
+  {% else %}
+  <div class="card overflow-hidden">
+    <div class="list-group list-group-flush">
+      {% for e in log %}
+      <div class="list-group-item small d-flex flex-wrap gap-2">
+        <strong>{{ e.admin }}</strong>
+        <span>{{ e.action|replace('_', ' ') }}</span>
+        {% if e.target and e.target != 'Unknown' %}<a href="/{{ e.target }}">{{ e.target }}</a>{% endif %}
+        {% if e.detail %}<span class="text-body-secondary">({{ e.detail }})</span>{% endif %}
+        <span class="ms-auto text-body-secondary">{{ e.timestamp|format_timestamp if e.timestamp else '' }}</span>
+      </div>
+      {% else %}
+      <div class="list-group-item text-center text-body-secondary py-4">Nothing logged yet.</div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

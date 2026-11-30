@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+
+{% macro visibility_badge(v) %}
+  {% if v == 'public' %}<span class="badge rounded-pill vis-badge vis-public"><span class="material-symbols-outlined">public</span>Public</span>
+  {% elif v == 'protected' %}<span class="badge rounded-pill vis-badge vis-protected"><span class="material-symbols-outlined">key</span>Protected</span>
+  {% else %}<span class="badge rounded-pill vis-badge vis-private"><span class="material-symbols-outlined">lock</span>Private</span>{% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="wrap">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="mb-0">Files</h2>
+  </div>
+
+  <!-- stats -->
+  <div class="card mb-4">
+    <div class="row g-0 text-center stat-grid">
+      <div class="col-6 col-md-3 stat-tile"><div class="n">{{ files|length }}</div><div class="l">Files</div></div>
+      <div class="col-6 col-md-3 stat-tile border-start">
+        <div class="n">{{ used|filesize }}</div>
+        <div class="l">of {{ quota|filesize }}</div>
+        <div class="progress mx-auto mt-2" style="height: 4px; max-width: 120px;" role="progressbar"
+             aria-label="Storage used" aria-valuenow="{{ (used / quota * 100)|round|int }}" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-bar" style="width: {{ [used / quota * 100, 100]|min }}%; background: var(--accent);"></div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3 stat-tile border-start"><div class="n">{{ views }}</div><div class="l">Views</div></div>
+      <div class="col-6 col-md-3 stat-tile border-start"><div class="n">{{ downloads }}</div><div class="l">Downloads</div></div>
+    </div>
+  </div>
+
+  <div class="row g-4">
+    <!-- upload -->
+    <div class="col-lg-4">
+      <div class="card">
+        <div class="card-body p-4">
+          <h5 class="card-title fw-bold mb-3">Upload</h5>
+          <form method="post" action="{{ url_for('files_upload') }}" enctype="multipart/form-data" id="upload-form">
+            <input type="file" class="form-control mb-3" name="files" multiple required
+                   accept="{% for e in allowed %}.{{ e }}{{ ',' if not loop.last }}{% endfor %}">
+            <label class="form-label" for="up-vis">Who can open it</label>
+            <select class="form-select mb-3 vis-select" name="visibility" id="up-vis">
+              <option value="private">Private · only you</option>
+              <option value="protected">Protected · link + password</option>
+              <option value="public">Public · anyone with the link</option>
+            </select>
+            <div class="mb-3 pw-field d-none">
+              <label class="form-label" for="up-pw">Password</label>
+              <input type="password" class="form-control" name="password" id="up-pw" minlength="4" autocomplete="new-password">
+            </div>
+            <button class="btn btn-dark rounded-pill w-100" type="submit">
+              <span class="material-symbols-outlined me-1 fs-5">upload</span>Upload
+            </button>
+          </form>
+          <p class="small text-body-secondary mt-3 mb-0">
+            Up to {{ max_file|filesize }} per file. PDFs, images, audio, video, text, Office documents and archives.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- list -->
+    <div class="col-lg-8">
+      <ul class="nav study-tabs mb-3" id="file-filter">
+        <li class="nav-item"><button class="nav-link active" data-filter="all" type="button">All <span class="opacity-50">{{ files|length }}</span></button></li>
+        <li class="nav-item"><button class="nav-link" data-filter="public" type="button">Public <span class="opacity-50">{{ counts.public }}</span></button></li>
+        <li class="nav-item"><button class="nav-link" data-filter="protected" type="button">Protected <span class="opacity-50">{{ counts.protected }}</span></button></li>
+        <li class="nav-item"><button class="nav-link" data-filter="private" type="button">Private <span class="opacity-50">{{ counts.private }}</span></button></li>
+      </ul>
+
+      <div class="card">
+        <div class="card-body">
+          {% for f in files %}
+          <div class="file-item" data-visibility="{{ f.visibility }}">
+            <div class="set-row" style="animation-delay: {{ [loop.index0, 10]|min * 50 }}ms">
+              <div class="feature-icon"><span class="material-symbols-outlined">{{ file_icon(f) }}</span></div>
+              <div class="grow">
+                <div class="t"><a href="{{ url_for('file_share', token=f.token) }}" class="text-body text-decoration-none">{{ f.name }}</a></div>
+                <div class="small text-body-secondary">
+                  {{ f.ext|upper }} · {{ f.size|filesize }} · {{ f.uploaded_at|format_timestamp }}
+                  · {{ f.views }} views · {{ f.downloads }} downloads
+                </div>
+              </div>
+              <div class="d-none d-sm-block">{{ visibility_badge(f.visibility) }}</div>
+              {% if f.visibility != 'private' %}
+              <button class="btn btn-sm btn-outline-dark rounded-pill copy-link" type="button" title="Copy link"
+                      data-link="{{ url_for('file_share', token=f.token, _external=True) }}">
+                <span class="material-symbols-outlined fs-6">link</span>
+              </button>
+              {% endif %}
+              <button class="btn btn-sm btn-outline-dark rounded-pill" type="button" title="Manage"
+                      data-bs-toggle="collapse" data-bs-target="#manage-{{ f._id }}" aria-expanded="false">
+                <span class="material-symbols-outlined fs-6">tune</span>
+              </button>
+            </div>
+
+            <div class="collapse" id="manage-{{ f._id }}">
+              <div class="p-3 mb-3 bg-body-tertiary rounded-4">
+                <form method="post" action="{{ url_for('files_update', file_id=f._id) }}" class="row g-2 align-items-end">
+                  <div class="col-md-5">
+                    <label class="form-label small" for="name-{{ f._id }}">Name</label>
+                    <input class="form-control form-control-sm" name="name" id="name-{{ f._id }}" value="{{ f.name }}" maxlength="120" required>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label small" for="vis-{{ f._id }}">Who can open it</label>
+                    <select class="form-select form-select-sm vis-select" name="visibility" id="vis-{{ f._id }}">
+                      <option value="private" {{ 'selected' if f.visibility == 'private' }}>Private</option>
+                      <option value="protected" {{ 'selected' if f.visibility == 'protected' }}>Protected</option>
+                      <option value="public" {{ 'selected' if f.visibility == 'public' }}>Public</option>
+                    </select>
+                  </div>
+                  <div class="col-md-3 pw-field {{ '' if f.visibility == 'protected' else 'd-none' }}">
+                    <label class="form-label small" for="pw-{{ f._id }}">{{ 'New password' if f.password_hash else 'Password' }}</label>
+                    <input type="password" class="form-control form-control-sm" name="password" id="pw-{{ f._id }}" minlength="4"
+                           autocomplete="new-password" placeholder="{{ 'unchanged' if f.password_hash else '' }}">
+                  </div>
+                  <div class="col-12 d-flex flex-wrap gap-2 mt-3">
+                    <button class="btn btn-sm btn-dark rounded-pill px-3" type="submit">Save</button>
+                    <a class="btn btn-sm btn-outline-dark rounded-pill px-3" href="{{ url_for('file_raw', token=f.token, dl=1) }}">Download</a>
+                    <button class="btn btn-sm btn-outline-dark rounded-pill px-3" type="submit"
+                            formaction="{{ url_for('files_reset_link', file_id=f._id) }}" formnovalidate
+                            data-confirm="Make a new link? Anyone with the old link loses access." onclick="return confirm(this.dataset.confirm)">New link</button>
+                    <button class="btn btn-sm btn-outline-danger rounded-pill px-3 ms-auto" type="submit"
+                            formaction="{{ url_for('files_delete', file_id=f._id) }}" formnovalidate
+                            data-confirm="Delete {{ f.name }}? This can't be undone." onclick="return confirm(this.dataset.confirm)">Delete</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+          {% else %}
+          <div class="text-center text-body-secondary py-5">
+            <span class="material-symbols-outlined display-4">folder_open</span>
+            <p class="mt-2 mb-0">No files yet. Upload a PDF or anything else you want to share.</p>
+          </div>
+          {% endfor %}
+          <p class="text-center text-body-secondary py-4 mb-0 d-none" id="filter-empty">Nothing here.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3">
+  <div id="copied-toast" class="toast align-items-center text-bg-dark border-0" role="status" aria-live="polite">
+    <div class="d-flex"><div class="toast-body">Link copied</div>
+      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div>
+  </div>
+</div>
+
+<script>
+  // Show the password box only when "Protected" is picked
+  document.querySelectorAll('.vis-select').forEach(sel => {
+    const field = sel.closest('form').querySelector('.pw-field');
+    const sync = () => field.classList.toggle('d-none', sel.value !== 'protected');
+    sel.addEventListener('change', sync); sync();
+  });
+
+  // Visibility filter tabs
+  document.querySelectorAll('#file-filter [data-filter]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('#file-filter .nav-link').forEach(b => b.classList.toggle('active', b === btn));
+    let shown = 0;
+    document.querySelectorAll('.file-item').forEach(item => {
+      const show = btn.dataset.filter === 'all' || item.dataset.visibility === btn.dataset.filter;
+      item.classList.toggle('d-none', !show); shown += show;
+    });
+    document.getElementById('filter-empty').classList.toggle('d-none', shown > 0 || !document.querySelector('.file-item'));
+  }));
+
+  // Copy share links
+  document.querySelectorAll('.copy-link').forEach(btn => btn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(btn.dataset.link); }
+    catch (e) { prompt('Copy this link:', btn.dataset.link); return; }
+    bootstrap.Toast.getOrCreateInstance(document.getElementById('copied-toast')).show();
+  }));
+</script>
+{% endblock %}

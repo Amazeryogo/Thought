@@ -16,7 +16,7 @@
     {% for letter in ['A','B','C','D'] %}
     <label class="q-opt" data-opt="{{ letter }}"><input type="radio" name="q{{ loop.index0 }}-{{ q.id }}" value="{{ letter }}"><b>{{ letter }}.</b> {{ q.options[letter] }}</label>
     {% endfor %}
-    <button type="button" class="btn btn-sm btn-outline-dark check">Check answer</button>
+    <button type="button" class="btn btn-sm btn-outline-dark check rounded-pill">Check answer</button>
     <div class="q-result"><b class="msg"></b><div class="expl mt-1"></div></div>
   </div>
   {% endfor %}
@@ -24,8 +24,8 @@
   <div id="final" class="card study-card d-none"><div class="card-body text-center">
     <h4>Quiz complete</h4>
     <p class="h2" id="final-score"></p>
-    <a class="btn btn-dark" href="{{ url_for('quiz_analytics') }}">See analytics</a>
-    <a class="btn btn-outline-dark" href="{{ url_for('quiz_take', set_id=qset._id) }}">Retake</a>
+    <a class="btn btn-dark rounded-pill" href="{{ url_for('quiz_analytics') }}">See analytics</a>
+    <a class="btn btn-outline-dark rounded-pill" href="{{ url_for('quiz_take', set_id=qset._id) }}">Retake</a>
   </div></div>
 </div>
 <script>

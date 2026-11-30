@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-mkdir -p DB "$IMAGES_PATH" "$REPOS_PATH" "$QUIZ_PATH"
+mkdir -p DB "$IMAGES_PATH" "$REPOS_PATH" "$QUIZ_PATH" "$FILES_PATH"
 
 # core.py reads the Flask secret from secretkey.txt. Use $SECRET_KEY if given,
 # otherwise generate one once and keep it in the DB volume so logins survive restarts.

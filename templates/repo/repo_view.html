@@ -1,186 +1,117 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-5">
-    <nav aria-label="breadcrumb">
-      <ol class="breadcrumb">
-        <li class="breadcrumb-item"><a href="{{ url_for('user_repos', username=get_username2(repo.owner)) }}">{{ get_username2(repo.owner) }}</a></li>
-        {% if not path %}
-            <li class="breadcrumb-item active" aria-current="page">{{ repo.name }}</li>
-        {% else %}
-            <li class="breadcrumb-item"><a href="{{ url_for('repo_view', username=repo.owner, reponame=repo.name) }}">{{ repo.name }}</a></li>
-            <li class="breadcrumb-item active" aria-current="page">{{ path }}</li>
-        {% endif %}
-      </ol>
-    </nav>
+<div class="wrap">
+  {% set tab = 'code' %}
+  {% set crumbs = [] %}
+  {% if path %}
+    {% set parts = path.split('/') %}
+    {% for i in range(parts|length) %}
+      {% set crumbs = crumbs + [(parts[i], url_for('repo_view', username=owner_name, reponame=repo.name, ref=ref, path='/'.join(parts[:i + 1])))] %}
+    {% endfor %}
+  {% endif %}
+  {% include "repo/_header.html" %}
 
-    <div class="card shadow-sm rounded-4 mt-4">
-        <div class="card-body p-4">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <div>
-                    <h1 class="card-title mb-0" style="font-family: 'Abril Fatface', cursive;">{{ repo.name }}</h1>
-                    <div class="mt-2 d-flex align-items-center">
-                        <div class="dropdown">
-                            <button class="btn btn-sm btn-outline-secondary dropdown-toggle d-flex align-items-center" type="button" id="branchDropdown" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                                <span class="material-symbols-outlined mr-1" style="font-size: 1rem;">call_split</span> {{ ref }}
-                            </button>
-                            <div class="dropdown-menu" aria-labelledby="branchDropdown">
-                                <h6 class="dropdown-header">Branches</h6>
-                                {% for branch in branches %}
-                                    <a class="dropdown-item {% if branch == ref %}active{% endif %}" href="{{ url_for('repo_view', username=repo.owner, reponame=repo.name, ref=branch) }}">{{ branch }}</a>
-                                {% endfor %}
-                                <div class="dropdown-divider"></div>
-                                <a class="dropdown-item" href="{{ url_for('repo_branches', username=repo.owner, reponame=repo.name) }}">View all branches</a>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="dropdown">
-                    <button class="btn btn-success dropdown-toggle d-flex align-items-center" type="button" id="downloadDropdown" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                        <span class="material-symbols-outlined mr-2">download</span> Code
-                    </button>
-                    <div class="dropdown-menu dropdown-menu-right p-4" aria-labelledby="downloadDropdown" style="min-width: 400px;">
-                        <h6>Clone with HTTP</h6>
-                        <div class="input-group mb-3">
-                            <input type="text" class="form-control bg-light" id="cloneUrl" value="{{ clone_url }}" readonly>
-                            <div class="input-group-append">
-                                <button class="btn btn-outline-secondary" type="button" onclick="copyCloneUrl(event)">
-                                    <span class="material-symbols-outlined" style="font-size: 1.2rem;">content_copy</span>
-                                </button>
-                            </div>
-                        </div>
-                        <hr>
-                        <h6>Quick Setup</h6>
-                        <pre class="bg-dark text-light p-3 rounded mb-0" style="font-size: 0.8rem;">
-echo "# {{ repo.name }}" >> README.md
-git init
-git add README.md
-git commit -m "first commit"
-git branch -M main
-git remote add origin {{ clone_url }}
-git push -u origin main
-username: {{ current_user.username }}
-password: {{ current_user.git_token }}
-                        </pre>
-                    </div>
-                </div>
-            </div>
-
-            <p class="text-muted mb-4">{{ repo.description }}</p>
-
-            {% if latest_commit %}
-            <div class="card mb-4 border-0 bg-light rounded-4">
-                <div class="card-body p-3 d-flex justify-content-between align-items-center">
-                    <div class="d-flex align-items-center">
-                        <img src="{{ User.avatar(latest_commit.author) }}" class="rounded-circle mr-3" style="width: 32px; height: 32px; object-fit: cover;" onerror="this.src='/static/noavatar.jpeg'">
-                        <div>
-                            <div class="mb-0"><strong>{{ latest_commit.author }}</strong> <span class="text-muted small">{{ latest_commit.message }}</span></div>
-                            <div class="text-muted small">{{ latest_commit.date.strftime('%b %d, %Y') }}</div>
-                        </div>
-                    </div>
-                    <div>
-                        <a href="{{ url_for('repo_commits', username=repo.owner, reponame=repo.name, ref=ref) }}" class="text-muted d-flex align-items-center">
-                            <span class="material-symbols-outlined mr-1" style="font-size: 1.2rem;">history</span>
-                            <span class="small font-weight-bold">History</span>
-                        </a>
-                    </div>
-                </div>
-            </div>
-            {% endif %}
-
-            {% if not path and not ref_exists %}
-            <div class="alert alert-info mt-4">
-                <p class="mb-1"><strong>Quick setup:</strong></p>
-                <pre class="bg-dark text-light p-3 rounded">
-
-git init
-git add README.md
-git commit -m "first commit"
-git branch -M main
-git remote add origin {{ clone_url }}
-git push -u origin main
-username: {{ current_user.username }}
-password: {{ current_user.git_token }}
-                </pre>
-            </div>
-            {% endif %}
-
-            <div class="table-responsive border rounded">
-                <table class="table table-hover mb-0">
-                    <thead class="bg-light">
-                        <tr>
-                            <th>Name</th>
-                            <th>Size</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% if path %}
-                        <tr>
-                            <td>
-                                <a href="{{ url_for('repo_view', username=repo.owner, reponame=repo.name, ref=ref, path='/'.join(path.split('/')[:-1])) }}">
-                                    <span class="material-symbols-outlined align-middle mr-2">folder_open</span> ..
-                                </a>
-                            </td>
-                            <td>-</td>
-                        </tr>
-                        {% endif %}
-
-                        {% if entries %}
-                            {% for entry in entries %}
-                            <tr>
-                                <td>
-                                    {% if entry.type == 'tree' %}
-                                        <a href="{{ url_for('repo_view', username=repo.owner, reponame=repo.name, ref=ref, path=(path + '/' + entry.name if path else entry.name)) }}">
-                                            <span class="material-symbols-outlined align-middle mr-2">folder</span> {{ entry.name }}
-                                        </a>
-                                    {% else %}
-                                        <a href="{{ url_for('repo_blob', username=repo.owner, reponame=repo.name, ref=ref, path=(path + '/' + entry.name if path else entry.name)) }}">
-                                            <span class="material-symbols-outlined align-middle mr-2">description</span> {{ entry.name }}
-                                        </a>
-                                    {% endif %}
-                                </td>
-                                <td>{{ entry.size if entry.type != 'tree' else '-' }}</td>
-                            </tr>
-                            {% endfor %}
-                        {% else %}
-                            <tr>
-                                <td colspan="2" class="text-center text-muted py-4">
-                                    {% if not path %}
-                                        {% if not ref_exists %}
-                                            Repository is empty. Push some code to get started!
-                                        {% else %}
-                                            No files found in this branch.
-                                        {% endif %}
-                                    {% else %}
-                                        This directory is empty.
-                                    {% endif %}
-                                </td>
-                            </tr>
-                        {% endif %}
-                    </tbody>
-                </table>
-            </div>
-
-            {% if readme_content %}
-            <div class="mt-5 pt-4 border-top">
-                <div class="markdown-body p-4 border rounded bg-white shadow-sm">
-                    {{ readme_content|safe }}
-                </div>
-            </div>
-            {% endif %}
-        </div>
+  {% if ref_exists %}
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <div class="dropdown">
+      <button class="btn btn-sm btn-outline-dark rounded-pill dropdown-toggle d-flex align-items-center" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+        <span class="material-symbols-outlined me-1 fs-6">call_split</span>{{ ref }}
+      </button>
+      <div class="dropdown-menu">
+        <h6 class="dropdown-header">Branches</h6>
+        {% for branch in branches %}
+        <a class="dropdown-item {{ 'active' if branch == ref }}" href="{{ url_for('repo_view', username=owner_name, reponame=repo.name, ref=branch, path=path) if path else url_for('repo_view', username=owner_name, reponame=repo.name, ref=branch) }}">{{ branch }}</a>
+        {% endfor %}
+      </div>
     </div>
+    <span class="small text-body-secondary">{{ branches|length }} branch{{ 'es' if branches|length != 1 }}</span>
+    {% if is_owner %}
+    <a class="btn btn-sm btn-outline-dark rounded-pill ms-auto d-flex align-items-center" href="{{ url_for('repo_edit', username=owner_name, reponame=repo.name, ref=ref, path='') }}">
+      <span class="material-symbols-outlined me-1 fs-6">note_add</span>New file
+    </a>
+    {% endif %}
+  </div>
+
+  <div class="card mb-4 overflow-hidden">
+    {% if latest_commit %}
+    <div class="card-header d-flex flex-wrap align-items-center gap-2 py-2 bg-body-tertiary">
+      <img src="{{ User.avatar(latest_commit.author) }}" class="avatar" style="width: 24px; height: 24px;" alt="" onerror="this.src='/static/noavatar.jpeg'">
+      <strong class="small">{{ latest_commit.author }}</strong>
+      <a class="small text-body text-truncate min-w-0" style="max-width: 50%;" href="{{ url_for('repo_commit', username=owner_name, reponame=repo.name, sha=latest_commit.hash) }}">{{ latest_commit.message }}</a>
+      <span class="ms-auto small text-body-secondary">
+        <a class="font-monospace text-body-secondary" href="{{ url_for('repo_commit', username=owner_name, reponame=repo.name, sha=latest_commit.hash) }}">{{ latest_commit.hash[:7] }}</a>
+        · {{ latest_commit.date.strftime('%b %d, %Y') }}
+        · <a class="text-body-secondary" href="{{ url_for('repo_commits', username=owner_name, reponame=repo.name, ref=ref) }}">history</a>
+      </span>
+    </div>
+    {% endif %}
+    <div class="list-group list-group-flush">
+      {% if path %}
+      <a class="list-group-item list-group-item-action d-flex align-items-center gap-2" href="{{ url_for('repo_view', username=owner_name, reponame=repo.name, ref=ref, path='/'.join(path.split('/')[:-1])) if '/' in path else url_for('repo_view', username=owner_name, reponame=repo.name, ref=ref) }}">
+        <span class="material-symbols-outlined text-body-secondary">arrow_upward</span>..
+      </a>
+      {% endif %}
+      {% for entry in entries %}
+        {% set full = path ~ '/' ~ entry.name if path else entry.name %}
+        {% if entry.type == 'tree' %}
+        <a class="list-group-item list-group-item-action d-flex align-items-center gap-2" href="{{ url_for('repo_view', username=owner_name, reponame=repo.name, ref=ref, path=full) }}">
+          <span class="material-symbols-outlined" style="color: var(--accent);">folder</span><span class="flex-grow-1 text-truncate">{{ entry.name }}</span>
+        </a>
+        {% elif entry.type == 'commit' %}
+        <div class="list-group-item d-flex align-items-center gap-2 text-body-secondary">
+          <span class="material-symbols-outlined">folder_special</span><span class="flex-grow-1 text-truncate">{{ entry.name }}</span><span class="small">submodule</span>
+        </div>
+        {% else %}
+        <a class="list-group-item list-group-item-action d-flex align-items-center gap-2" href="{{ url_for('repo_blob', username=owner_name, reponame=repo.name, ref=ref, path=full) }}">
+          <span class="material-symbols-outlined text-body-secondary">description</span><span class="flex-grow-1 text-truncate">{{ entry.name }}</span>
+          <span class="small text-body-secondary">{{ entry.size|int|filesize if entry.size != '-' else '' }}</span>
+        </a>
+        {% endif %}
+      {% else %}
+        <div class="list-group-item text-center text-body-secondary py-4">This directory is empty.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if readme_content %}
+  <div class="card">
+    <div class="card-header py-2 d-flex align-items-center gap-2"><span class="material-symbols-outlined fs-6">menu_book</span><span class="small fw-bold">README</span></div>
+    <div class="card-body p-4 markdown-body">{{ readme_content|safe }}</div>
+  </div>
+  {% endif %}
+
+  {% else %}
+  {# Empty repository #}
+  {% set clone_url = request.url_root.rstrip('/') ~ '/git/' ~ owner_name ~ '/' ~ repo.name ~ '.git' %}
+  <div class="card">
+    <div class="card-body p-4">
+      <h5 class="fw-bold">This repository is empty</h5>
+      {% if is_owner %}
+      <p class="text-body-secondary">Push an existing project, or <a href="{{ url_for('repo_edit', username=owner_name, reponame=repo.name, ref='main', path='') }}">create the first file</a> in the browser.</p>
+      <div class="eyebrow mb-1">New project</div>
+      <pre class="code-block p-3 small">echo "# {{ repo.name }}" >> README.md
+git init -b main
+git add README.md
+git commit -m "first commit"
+git remote add origin {{ clone_url }}
+git push -u origin main</pre>
+      <div class="eyebrow mb-1">Existing project</div>
+      <pre class="code-block p-3 small">git remote add origin {{ clone_url }}
+git push -u origin main</pre>
+      <p class="small text-body-secondary mb-0">When git asks for a password, use the git token from <a href="/settings">Settings</a> with your username, <code>{{ current_user.username }}</code>.</p>
+      {% else %}
+      <p class="text-body-secondary mb-0">Nothing has been pushed yet.</p>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
 </div>
 
-<script>
-function copyCloneUrl(e) {
-    e.stopPropagation();
-    var copyText = document.getElementById("cloneUrl");
-    copyText.select();
-    copyText.setSelectionRange(0, 99999);
-    navigator.clipboard.writeText(copyText.value);
-    alert("Copied clone URL to clipboard!");
-}
-</script>
+<style>
+  .markdown-body img { max-width: 100%; }
+  .markdown-body pre { background: var(--bs-tertiary-bg); padding: 1rem; border-radius: .75rem; }
+  .markdown-body table { margin-bottom: 1rem; }
+  .markdown-body th, .markdown-body td { border: 1px solid var(--row-line); padding: .3rem .6rem; }
+</style>
 {% endblock %}

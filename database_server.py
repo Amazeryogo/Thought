@@ -11,6 +11,9 @@ import logging
 from datetime import datetime
 from copy import deepcopy
 
+# Errors travel under a key no document can have, so a stored field called "error" isn't mistaken for one
+DB_ERROR_KEY = "__db_error__"
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -198,7 +201,7 @@ class DBServer:
                         response = self.process_request(request)
                     except Exception as e:
                         logger.error(f"Error processing request: {e}", exc_info=True)
-                        response = {'error': str(e)}
+                        response = {DB_ERROR_KEY: str(e)}
                     conn.sendall((json.dumps(response, default=self._json_serial) + "\n").encode('utf-8'))
         except Exception as e:
             logger.debug(f"Client disconnected or error: {e}")
@@ -213,7 +216,7 @@ class DBServer:
             return {'status': 'pong'}
 
         if not col_name:
-            return {'error': 'No collection specified'}
+            return {DB_ERROR_KEY: 'No collection specified'}
 
         start_time = time.time()
 
@@ -261,7 +264,7 @@ class DBServer:
             elif cmd == 'ping':
                 res = {'status': 'pong'}
             else:
-                res = {'error': 'Unknown command'}
+                res = {DB_ERROR_KEY: 'Unknown command'}
 
         duration = time.time() - start_time
         if duration > 0.1: # Log slow queries
@@ -298,7 +301,11 @@ class DBServer:
                     elif op == "$gt":
                         if not (doc_val is not None and doc_val > op_val): return False
                     elif op == "$in":
-                        if doc_val not in op_val: return False
+                        if isinstance(doc_val, list):
+                            if not any(v in op_val for v in doc_val): return False
+                        elif doc_val not in op_val: return False
+                    elif op == "$nin":
+                        if doc_val in op_val: return False
                     elif op == "$ne":
                         if doc_val == op_val: return False
                     elif op == "$regex":
@@ -308,6 +315,9 @@ class DBServer:
                 pattern, flags = value[6:].split('|', 1)
                 if not (isinstance(doc_val, str) and re.search(pattern, doc_val, int(flags))):
                     return False
+            elif isinstance(doc_val, list) and not isinstance(value, list):
+                # Like MongoDB: {"members": x} matches when x is in the members array
+                if value not in doc_val: return False
             else:
                 if doc_val != value: return False
         return True

@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+
+    <!-- ================= WELCOME ================= -->
+    <div class="card welcome mb-4">
+        <div class="card-body text-center py-5 px-4">
+            <h1 class="mb-3">Thought</h1>
+            <p class="mx-auto mb-4 text-body-secondary" style="max-width: 620px;">
+                An experimental micro-blogging service to expand and share your thoughts, with messaging,
+                communities, Git hosting and a study space built in.
+            </p>
+            <div class="d-flex justify-content-center flex-wrap gap-2">
+                {% if current_user.is_authenticated %}
+                <a href="{{ url_for('home') }}" class="btn btn-dark rounded-pill px-4">
+                    <span class="material-symbols-outlined me-1 fs-5">home</span>Open your feed
+                </a>
+                <a href="/upload/post" class="btn btn-outline-dark rounded-pill px-4">New post</a>
+                {% else %}
+                <a href="{{ url_for('register') }}" class="btn btn-dark rounded-pill px-4">
+                    <span class="material-symbols-outlined me-1 fs-5">person_add</span>Join Thought
+                </a>
+                {% endif %}
+                <a href="https://github.com/Amazeryogo/Thought" target="_blank" rel="noopener" class="btn btn-outline-dark rounded-pill px-4">GitHub</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= STATS ================= -->
+    <div class="card mb-4">
+        <div class="row g-0 text-center stat-grid">
+            <div class="col-6 col-md-3 stat-tile"><div class="n">{{ stats.users }}</div><div class="l">People</div></div>
+            <div class="col-6 col-md-3 stat-tile border-start"><div class="n">{{ stats.posts }}</div><div class="l">Posts</div></div>
+            <div class="col-6 col-md-3 stat-tile border-start"><div class="n">{{ stats.groups }}</div><div class="l">Communities</div></div>
+            <div class="col-6 col-md-3 stat-tile border-start"><div class="n">{{ stats.repos }}</div><div class="l">Repositories</div></div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+
+        <!-- ================= FEATURES ================= -->
+        <div class="col-lg-7" id="features">
+            <ul class="nav study-tabs mb-3" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#share" type="button" role="tab">Share</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#connect" type="button" role="tab">Connect</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#build" type="button" role="tab">Build &amp; study</button>
+                </li>
+            </ul>
+
+            <div class="card">
+                <div class="card-body tab-content">
+                    {% set tabs = {
+                        'share': [
+                            ('edit_note', 'Posts', 'Markdown posts with images, video and polls. Edit them later or keep them as drafts.'),
+                            ('tag', 'Hashtags & trends', 'Tag your posts and see what is trending on the Explore page.'),
+                            ('photo_library', 'Gallery', 'Upload photos and videos to a gallery on your profile.'),
+                            ('bookmark', 'Bookmarks & reposts', 'Save posts for later or repost them to your followers.'),
+                            ('folder_shared', 'File sharing', 'Upload PDFs and other files and share them with a public link, a password-protected link, or keep them private.'),
+                        ],
+                        'connect': [
+                            ('chat', 'Direct messages', 'One-to-one chats with reactions.'),
+                            ('groups', 'Communities', 'Create groups with moderators, join requests, members-only posts and analytics.'),
+                            ('notifications', 'Notifications', 'Likes, comments, mentions, follows and reposts in one place.'),
+                            ('lock', 'Private accounts', 'Approve followers yourself, and block anyone you need to.'),
+                        ],
+                        'build': [
+                            ('source', 'Git hosting', 'Every account can host Git repositories: clone, push, browse branches and commits, and edit files in the browser.'),
+                            ('quiz', 'Study', 'Upload PDFs, generate multiple-choice quizzes from them with AI, and track your accuracy by topic.'),
+                            ('download', 'Your data', 'Export everything you have posted (once every 30 days).'),
+                        ],
+                    } %}
+                    {% for key in ['share', 'connect', 'build'] %}
+                    <div class="tab-pane fade {{ 'show active' if loop.first }}" id="{{ key }}" role="tabpanel">
+                        {% for icon, name, text in tabs[key] if icon != 'quiz' or quiz_enabled %}
+                        <div class="set-row" style="animation-delay: {{ loop.index0 * 80 }}ms">
+                            <div class="feature-icon"><span class="material-symbols-outlined">{{ icon }}</span></div>
+                            <div class="grow">
+                                <div class="t">{{ name }}</div>
+                                <div class="text-body-secondary">{{ text }}</div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= WHY ================= -->
+        <div class="col-lg-5">
+            <div class="card h-100">
+                <div class="card-body">
+                    <h5 class="card-title fw-bold mb-2">Thought also gives you</h5>
+                    <div class="feat"><span class="material-symbols-outlined">dark_mode</span><span>A light and dark theme that works on every page.</span></div>
+                    <div class="feat"><span class="material-symbols-outlined">explore</span><span>An Explore page with trending tags and people to follow.</span></div>
+                    <div class="feat"><span class="material-symbols-outlined">shield</span><span>Moderation tools: reports, bans, blocking and a profanity filter.</span></div>
+                    <div class="feat"><span class="material-symbols-outlined">deployed_code</span><span>A single <strong>Docker</strong> image, so you can run your own instance.</span></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <p class="text-center text-body-secondary small mt-5 mb-0">Thought · share your thoughts</p>
+</div>
+
+<script>
+  // Re-run the row animation when switching tabs
+  document.querySelectorAll('[data-bs-toggle="tab"]').forEach(t =>
+    t.addEventListener('shown.bs.tab', e => {
+      document.querySelectorAll(e.target.dataset.bsTarget + ' .set-row').forEach(r => {
+        r.style.animation = 'none'; r.offsetHeight; r.style.animation = '';
+      });
+    })
+  );
+</script>
+{% endblock %}

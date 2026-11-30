@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  <div class="row justify-content-center">
+    <div class="col-md-8 col-lg-6">
+      <div class="card"><div class="card-body p-4">
+        <h1 class="h3 mb-1">New story</h1>
+        <p class="text-body-secondary small mb-4">A photo or video that disappears after 24 hours. Your followers see it at the top of their feed. You can add it to your gallery before it goes.</p>
+        <form method="POST" enctype="multipart/form-data">
+          <label class="story-drop d-block mb-3" for="media">
+            <input type="file" class="d-none" id="media" name="media" accept=".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.m4v" required>
+            <div id="preview" class="text-center text-body-secondary py-5">
+              <span class="material-symbols-outlined display-4">add_a_photo</span>
+              <div>Choose a photo or video</div>
+            </div>
+          </label>
+          <div class="mb-3">
+            <label class="form-label" for="caption">Caption <span class="text-body-secondary small">(optional)</span></label>
+            <input class="form-control" id="caption" name="caption" maxlength="200">
+          </div>
+          <button class="btn btn-dark rounded-pill w-100">Share to your story</button>
+        </form>
+      </div></div>
+    </div>
+  </div>
+</div>
+<style>
+  .story-drop { border: 2px dashed var(--bs-border-color); border-radius: 1rem; cursor: pointer; overflow: hidden; }
+  .story-drop:hover { border-color: var(--accent); }
+  #preview img, #preview video { max-width: 100%; max-height: 60vh; border-radius: .75rem; display: block; margin: auto; }
+</style>
+<script>
+  document.getElementById('media').addEventListener('change', e => {
+    const f = e.target.files[0], box = document.getElementById('preview');
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    box.className = 'p-2';
+    box.innerHTML = '';
+    const el = document.createElement(f.type.startsWith('video') ? 'video' : 'img');
+    el.src = url;
+    if (el.tagName === 'VIDEO') { el.muted = true; el.autoplay = true; el.loop = true; el.playsInline = true; }
+    box.append(el);
+  });
+</script>
+{% endblock %}

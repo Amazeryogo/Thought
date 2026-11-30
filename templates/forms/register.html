@@ -2,19 +2,19 @@
 
 {% block content %}
 
-<div class="container py-5">
+<div class="container pb-5">
     <div class="row justify-content-center">
         <div class="col-md-6 col-lg-5">
-            <div class="card shadow rounded-4">
-                <div class="card-body">
-                    <h2 class="text-center mb-4" style="font-family: 'Abril Fatface', cursive;">
+            <div class="card">
+                <div class="card-body p-4">
+                    <h2 class="text-center mb-4">
                         Sign Up
                         <small class="d-block mt-2 fs-6">or <a href="/login">Sign In</a></small>
                     </h2>
 
                     <form action="" method="post">
-                        {% import "bootstrap/wtf.html" as wtf %}
-                        {{ wtf.quick_form(form, button_map={'submit': 'success'}) }}
+                        {% import "_forms.html" as wtf %}
+                        {{ wtf.quick_form(form) }}
                     </form>
                 </div>
             </div>

@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="story-stage" id="stage">
+  <div class="story-frame">
+    <div class="story-bars">
+      {% for s in stories %}<div class="bar"><span></span></div>{% endfor %}
+    </div>
+    <div class="story-top">
+      <a href="/{{ owner.username }}" class="d-flex align-items-center gap-2 text-white text-decoration-none">
+        <img src="{{ User.avatar(owner._id) }}" class="avatar" style="width: 34px; height: 34px;" alt="">
+        <strong>{{ owner.username }}</strong>
+      </a>
+      <span class="small opacity-75" id="storyAge"></span>
+      <a href="{{ url_for('home') }}" class="ms-auto text-white" title="Close" aria-label="Close"><span class="material-symbols-outlined">close</span></a>
+    </div>
+
+    {% for s in stories %}
+    <div class="story-slide" id="s-{{ s._id }}" data-id="{{ s._id }}" data-kind="{{ s.kind }}" data-age="{{ s.age }} ago" hidden>
+      {% if s.kind == 'video' %}
+      <video src="{{ url_for('story_media', story_id=s._id) }}" playsinline preload="metadata"></video>
+      {% else %}
+      <img src="{{ url_for('story_media', story_id=s._id) }}" alt="">
+      {% endif %}
+      {% if s.caption %}<div class="story-caption">{{ s.caption }}</div>{% endif %}
+
+      {% if is_me %}
+      <div class="story-owner">
+        <details>
+          <summary class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-6">visibility</span>{{ s.viewers|length }} view{{ 's' if s.viewers|length != 1 }} · {{ s.left }} left</summary>
+          <div class="pt-2">
+            {% if s.viewer_names %}<div class="small mb-3">Seen by {{ s.viewer_names|join(', ') }}</div>{% endif %}
+            <form method="POST" action="{{ url_for('story_save', story_id=s._id) }}" class="d-flex flex-wrap gap-2 mb-2">
+              <select class="form-select form-select-sm" name="album_id" style="width: auto;" onchange="this.nextElementSibling.hidden = this.value !== '__new__'">
+                <option value="">Gallery only</option>
+                {% for a in albums %}<option value="{{ a._id }}">{{ a.name }}</option>{% endfor %}
+                <option value="__new__">New album…</option>
+              </select>
+              <input class="form-control form-control-sm" name="new_album" placeholder="Album name" maxlength="60" style="width: 10rem;" hidden>
+              <button class="btn btn-sm btn-light rounded-pill">{{ 'Saved · save again' if s.saved_as else 'Add to gallery' }}</button>
+            </form>
+            <form method="POST" action="{{ url_for('story_delete', story_id=s._id) }}" onsubmit="return confirm('Delete this story?')">
+              <button class="btn btn-sm btn-outline-light rounded-pill">Delete story</button>
+            </form>
+          </div>
+        </details>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    <button class="story-tap prev" id="prev" aria-label="Previous"></button>
+    <button class="story-tap next" id="next" aria-label="Next"></button>
+  </div>
+</div>
+
+<style>
+  .story-stage { position: fixed; inset: 0; z-index: 1040; background: #0d0d0d; display: flex; align-items: center; justify-content: center; }
+  .story-frame { position: relative; width: min(100vw, calc(100vh * 9 / 16)); height: 100vh; max-height: 100vh; background: #000; overflow: hidden; }
+  @media (min-width: 576px) { .story-frame { height: 92vh; border-radius: 1rem; } }
+  .story-bars { position: absolute; top: .6rem; left: .6rem; right: .6rem; display: flex; gap: 4px; z-index: 3; }
+  .story-bars .bar { flex: 1; height: 3px; background: rgba(255,255,255,.3); border-radius: 2px; overflow: hidden; }
+  .story-bars .bar span { display: block; height: 100%; width: 0; background: #fff; }
+  .story-top { position: absolute; top: 1.3rem; left: .8rem; right: .8rem; display: flex; align-items: center; gap: .6rem; z-index: 4; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  .story-slide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .story-slide img, .story-slide video { width: 100%; height: 100%; object-fit: contain; }
+  .story-caption { position: absolute; left: 1rem; right: 1rem; bottom: 4.5rem; color: #fff; text-align: center; background: rgba(0,0,0,.45); padding: .5rem .8rem; border-radius: .75rem; z-index: 3; }
+  .story-owner { position: absolute; left: .8rem; right: .8rem; bottom: .8rem; z-index: 5; color: #fff; background: rgba(0,0,0,.55); border-radius: .75rem; padding: .5rem .8rem; font-size: .85rem; }
+  .story-owner summary { cursor: pointer; list-style: none; }
+  .story-tap { position: absolute; top: 4rem; bottom: 5rem; width: 35%; border: 0; background: transparent; z-index: 2; }
+  .story-tap.prev { left: 0; } .story-tap.next { right: 0; }
+</style>
+<script>
+(() => {
+  const slides = [...document.querySelectorAll('.story-slide')];
+  const bars = [...document.querySelectorAll('.story-bars .bar span')];
+  const isMe = {{ 'true' if is_me else 'false' }};
+  const nextUser = {{ (url_for('story_view', username=next_user) if next_user else url_for('home'))|tojson }};
+  const IMAGE_MS = 5000;
+  let i = {{ start }}, started = 0, elapsed = 0, timer = null, paused = false;
+
+  function duration() {
+    const v = slides[i].querySelector('video');
+    return v && v.duration && isFinite(v.duration) ? v.duration * 1000 : IMAGE_MS;
+  }
+  function show(n) {
+    if (n < 0) n = 0;
+    if (n >= slides.length) { location.href = nextUser; return; }
+    slides.forEach((s, k) => {
+      s.hidden = k !== n;
+      const v = s.querySelector('video');
+      if (v && k !== n) { v.pause(); v.currentTime = 0; }
+    });
+    bars.forEach((b, k) => { b.style.width = k < n ? '100%' : '0'; });
+    i = n; elapsed = 0; started = performance.now();
+    document.getElementById('storyAge').textContent = slides[i].dataset.age;
+    history.replaceState(null, '', '#s-' + slides[i].dataset.id);
+    const v = slides[i].querySelector('video');
+    if (v) { v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); }
+    if (!isMe) fetch('/stories/' + slides[i].dataset.id + '/seen', {method: 'POST'}).catch(() => {});
+  }
+  function tick(now) {
+    const open = slides[i].querySelector('details[open]');
+    const v = slides[i].querySelector('video');
+    if (paused || open) { started = now - elapsed; if (v && !v.paused) v.pause(); }
+    else {
+      if (v && v.paused && !v.ended) v.play().catch(() => {});
+      elapsed = v && v.duration ? v.currentTime * 1000 : now - started;
+      const pct = Math.min(100, elapsed / duration() * 100);
+      bars[i].style.width = pct + '%';
+      if (pct >= 100 || (v && v.ended)) show(i + 1);
+    }
+    requestAnimationFrame(tick);
+  }
+  document.getElementById('next').onclick = () => show(i + 1);
+  document.getElementById('prev').onclick = () => show(i - 1);
+  document.addEventListener('keydown', e => {
+    if (e.target.closest('input, select')) return;
+    if (e.key === 'ArrowRight') show(i + 1);
+    if (e.key === 'ArrowLeft') show(i - 1);
+    if (e.key === 'Escape') location.href = {{ url_for('home')|tojson }};
+    if (e.key === ' ') { paused = !paused; e.preventDefault(); }
+  });
+  const hash = location.hash.slice(1);
+  const fromHash = slides.findIndex(s => s.id === hash);
+  show(fromHash >= 0 ? fromHash : i);
+  requestAnimationFrame(tick);
+})();
+</script>
+{% endblock %}

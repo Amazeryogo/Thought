@@ -1,12 +1,13 @@
+        // Theme toggle: switches Bootstrap's colour mode in place and remembers it in the session
         const themeToggle = document.getElementById('theme-toggle');
-        const body = document.body;
+        const root = document.documentElement;
 
         if (themeToggle) {
             themeToggle.addEventListener('click', () => {
-                body.classList.toggle('dark-mode');
-                const isDarkMode = body.classList.contains('dark-mode');
-                const newTheme = isDarkMode ? 'dark' : 'light';
-                localStorage.setItem('theme', newTheme);
+                const newTheme = root.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+                root.setAttribute('data-bs-theme', newTheme);
+                document.body.classList.toggle('dark-mode', newTheme === 'dark');
+                themeToggle.textContent = newTheme === 'dark' ? 'light_mode' : 'dark_mode';
                 fetch('/save_theme', {
                     method: 'POST',
                     headers: {
@@ -14,13 +15,8 @@
                     },
                     body: JSON.stringify({ theme: newTheme })
                 }).then(() => {
-                    location.reload();
+                    // Charts read their colours once on load, so redraw them
+                    if (document.querySelector('canvas')) location.reload();
                 });
             });
-        }
-
-        // Load theme from local storage
-        const savedTheme = localStorage.getItem('theme');
-        if (savedTheme === 'dark') {
-            body.classList.add('dark-mode');
         }

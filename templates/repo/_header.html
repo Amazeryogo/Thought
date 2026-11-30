@@ -1,0 +1,50 @@
+{# Shared repo header: breadcrumb, title, tabs and clone button. Expects repo, owner_name, ref, tab. #}
+{% set clone_url = request.url_root.rstrip('/') ~ '/git/' ~ owner_name ~ '/' ~ repo.name ~ '.git' %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-2">
+    <li class="breadcrumb-item"><a href="{{ url_for('user_repos', username=owner_name) }}">{{ owner_name }}</a></li>
+    <li class="breadcrumb-item"><a href="{{ url_for('repo_view', username=owner_name, reponame=repo.name) }}">{{ repo.name }}</a></li>
+    {% for crumb in crumbs|default([]) %}
+      {% if loop.last %}<li class="breadcrumb-item active" aria-current="page">{{ crumb[0] }}</li>
+      {% else %}<li class="breadcrumb-item"><a href="{{ crumb[1] }}">{{ crumb[0] }}</a></li>{% endif %}
+    {% endfor %}
+  </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+  <div class="min-w-0">
+    <h1 class="h2 mb-1 d-flex align-items-center gap-2"><span class="material-symbols-outlined">book</span>{{ repo.name }}</h1>
+    {% if repo.description and repo.description != 'No description' %}<p class="text-body-secondary mb-0">{{ repo.description }}</p>{% endif %}
+  </div>
+  <div class="dropdown">
+    <button class="btn btn-dark rounded-pill dropdown-toggle d-flex align-items-center" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+      <span class="material-symbols-outlined me-1 fs-5">code</span> Clone
+    </button>
+    <div class="dropdown-menu dropdown-menu-end p-3" style="min-width: min(420px, 90vw);">
+      <label class="form-label small mb-1" for="cloneUrl">Clone over HTTP</label>
+      <div class="input-group mb-2">
+        <input type="text" class="form-control form-control-sm font-monospace" id="cloneUrl" value="{{ clone_url }}" readonly>
+        <button class="btn btn-sm btn-outline-dark" type="button" id="copyClone" title="Copy">
+          <span class="material-symbols-outlined fs-6">content_copy</span>
+        </button>
+      </div>
+      <pre class="code-block p-2 small mb-2">git clone {{ clone_url }}</pre>
+      <p class="small text-body-secondary mb-0">To push, use your Thought username and the git token from
+        <a href="/settings">Settings</a> as the password. <a href="{{ url_for('git_help') }}">Git help</a></p>
+    </div>
+  </div>
+</div>
+
+<ul class="nav study-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'code' }}" href="{{ url_for('repo_view', username=owner_name, reponame=repo.name, ref=ref) if ref else url_for('repo_view', username=owner_name, reponame=repo.name) }}">Code</a></li>
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'commits' }}" href="{{ url_for('repo_commits', username=owner_name, reponame=repo.name, ref=ref or 'main') }}">Commits</a></li>
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'branches' }}" href="{{ url_for('repo_branches', username=owner_name, reponame=repo.name) }}">Branches</a></li>
+</ul>
+
+<script>
+  document.getElementById('copyClone')?.addEventListener('click', e => {
+    e.stopPropagation();
+    navigator.clipboard.writeText(document.getElementById('cloneUrl').value).catch(() => {});
+    e.currentTarget.querySelector('span').textContent = 'check';
+  });
+</script>

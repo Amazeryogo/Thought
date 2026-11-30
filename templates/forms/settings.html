@@ -1,29 +1,29 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-5">
+<div class="container pb-5">
     <div class="row justify-content-center">
         <div class="col-md-6 col-lg-5">
-            <div class="card shadow rounded-4">
-                <div class="card-body">
-                    <h2 class="text-center mb-4" style="font-family: 'Abril Fatface', cursive;">
+            <div class="card">
+                <div class="card-body p-4">
+                    <h2 class="text-center mb-4">
                         Settings
                     </h2>
 
                     <form method="POST" enctype="multipart/form-data">
                         {{ form.hidden_tag() }}
-                        {% import "bootstrap/wtf.html" as wtf %}
-                        {{ wtf.form_field(form.username) }}
-                        {{ wtf.form_field(form.email) }}
-                        {{ wtf.form_field(form.content) }}
-                        {{ wtf.form_field(form.is_private) }}
+                        {% import "_forms.html" as wtf %}
+                        {{ wtf.render_field(form.username) }}
+                        {{ wtf.render_field(form.email) }}
+                        {{ wtf.render_field(form.content) }}
+                        {{ wtf.render_field(form.is_private) }}
 
                         <div class="mb-3">
                             <label for="pfp" class="form-label">Profile Picture</label>
                             <input type="file" class="form-control" name="pfp" id="pfp" accept="image/*">
                         </div>
 
-                        {{ wtf.form_field(form.submit, class_="btn btn-primary w-100") }}
+                        {{ wtf.render_field(form.submit, class_="btn btn-dark rounded-pill w-100") }}
                     </form>
 
                     <hr class="my-4">
@@ -31,26 +31,45 @@
                     <div class="mt-4">
                         <h6>Git Access Token</h6>
                         <div class="input-group mb-3">
-                            <input type="text" class="form-control bg-light" value="{{ current_user.git_token }}" readonly>
+                            <input type="text" class="form-control bg-body-tertiary" value="{{ current_user.git_token }}" readonly>
                         </div>
-                        <small class="text-muted"><a href="/git_help">Use this as your password when cloning/pushing repositories.</a></small>
+                        <small class="text-muted">Use this as your password when pushing to your repositories. <a href="{{ url_for('git_help') }}">How git hosting works</a></small>
+                    </div>
+
+                    <hr class="my-4">
+
+                    <div>
+                        <h6 class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-5">shield_person</span>Privileges</h6>
+                        {% if my_permissions %}
+                        <p class="small text-body-secondary mb-2">Granted by the {{ TEAM_NAME }}.</p>
+                        <ul class="list-unstyled mb-2">
+                            {% for key, info in PERMISSIONS.items() if key in my_permissions %}
+                            <li class="d-flex gap-2 mb-2"><span class="material-symbols-outlined fs-6 mt-1" style="color: var(--ok);">check_circle</span><div><strong class="small">{{ info[0] }}</strong><div class="small text-body-secondary">{{ info[1] }}</div></div></li>
+                            {% endfor %}
+                        </ul>
+                        {% if is_moderator %}<a href="{{ url_for('moderation') }}" class="btn btn-outline-dark w-100 rounded-pill">Open moderation</a>{% endif %}
+                        {% else %}
+                        <p class="small text-body-secondary mb-0">You don't have any extra privileges. The {{ TEAM_NAME }} can grant them, for example to moderators.</p>
+                        {% endif %}
                     </div>
 
                     <hr class="my-4">
 
                     <div class="mb-4">
                         <h6>Privacy & Data</h6>
-                        <a href="{{ url_for('get_user_data') }}" class="btn btn-info w-100 mb-2">
-                            <span class="material-symbols-outlined align-middle me-2">download</span>
-                            Export My Data
-                        </a>
-                        <small class="text-muted d-block text-center">Allowed once every 30 days.</small>
+                        <form action="{{ url_for('get_user_data') }}" method="POST">
+                            <button class="btn btn-outline-dark w-100 mb-2 rounded-pill">
+                                <span class="material-symbols-outlined align-middle me-2">forward_to_inbox</span>
+                                Email me my data
+                            </button>
+                        </form>
+                        <small class="text-muted d-block text-center">We'll email a JSON file to {{ current_user.email }}. Once every 30 days.</small>
                     </div>
 
                     <hr class="my-4">
 
                     <form action="{{ url_for('logout') }}" method="post" class="d-grid">
-                        <button type="submit" class="btn btn-outline-danger">
+                        <button type="submit" class="btn btn-outline-danger rounded-pill">
                             Logout
                         </button>
                     </form>

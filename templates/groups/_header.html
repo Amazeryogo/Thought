@@ -1,0 +1,61 @@
+{# Community header with join state and tabs. Expects the context from communities._member_view and `tab`. #}
+<div class="card mb-3">
+  <div class="card-body p-4">
+    <div class="d-flex flex-wrap align-items-start gap-3">
+      <div class="feature-icon flex-shrink-0"><span class="material-symbols-outlined">{{ 'lock' if group.visibility == 'invite' else 'groups' }}</span></div>
+      <div class="flex-grow-1 min-w-0">
+        <h1 class="h3 mb-1">{{ group.name }}</h1>
+        <div class="small text-body-secondary d-flex flex-wrap gap-2">
+          <span class="vis-badge {{ 'vis-protected' if group.visibility == 'invite' else 'vis-public' }}">{{ VISIBILITIES[group.visibility] }}</span>
+          <span>{{ group.members|length }} member{{ 's' if group.members|length != 1 }}</span>
+          <span>· owned by <a href="/{{ owner_name }}">{{ owner_name }}</a></span>
+          {% if role and role != 'member' %}<span>· you're the {{ 'owner' if role == 'owner' else 'moderator' }}</span>{% endif %}
+        </div>
+        {% if group.description %}<p class="mt-2 mb-0">{{ group.description }}</p>{% endif %}
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        {% if is_member %}
+          {% if 'post' in my_perms %}<a href="/upload/post?group={{ group._id }}" class="btn btn-dark btn-plus" title="New post in {{ group.name }}" aria-label="New post"><span class="material-symbols-outlined">add</span></a>{% endif %}
+          {% if is_manager or 'approve_requests' in my_perms or 'manage_members' in my_perms %}
+          <a href="{{ url_for('group_manage', group_id=group._id) }}" class="btn btn-outline-dark rounded-pill btn-sm d-flex align-items-center">
+            <span class="material-symbols-outlined fs-6 me-1">settings</span>Manage{% if group.join_requests and (is_manager or 'approve_requests' in my_perms) %} <span class="badge text-bg-danger rounded-pill ms-1">{{ group.join_requests|length }}</span>{% endif %}
+          </a>
+          {% endif %}
+          {% if role != 'owner' %}
+          <form action="{{ url_for('leave_group', group_id=group._id) }}" method="POST" onsubmit="return confirm('Leave this community?')">
+            <button class="btn btn-outline-danger btn-sm rounded-pill">Leave</button>
+          </form>
+          {% endif %}
+        {% else %}
+          <form action="{{ url_for('join_group', group_id=group._id) }}" method="POST" class="d-flex gap-2">
+            {% if invite_token is defined %}<input type="hidden" name="token" value="{{ invite_token }}">{% endif %}
+            {% if group.visibility == 'public' or invited or invite_token is defined %}
+            <button class="btn btn-dark rounded-pill btn-sm">{{ 'Accept invite' if invited else 'Join' }}</button>
+            {% elif requested %}
+            <button class="btn btn-outline-dark rounded-pill btn-sm" disabled>Request sent</button>
+            {% elif group.allow_requests %}
+            <button class="btn btn-dark rounded-pill btn-sm">Request to join</button>
+            {% else %}
+            <span class="small text-body-secondary align-self-center">Invite only</span>
+            {% endif %}
+          </form>
+          {% if invited %}
+          <form action="{{ url_for('group_decline_invite', group_id=group._id) }}" method="POST"><button class="btn btn-outline-dark rounded-pill btn-sm">Decline</button></form>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if can_view and tab != 'invite' %}
+<ul class="nav study-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'posts' }}" href="{{ url_for('group_view', group_id=group._id) }}">Posts</a></li>
+  {% if is_member or is_manager %}
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'chat' }}" href="{{ url_for('group_chat', group_id=group._id) }}">Chat</a></li>
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'files' }}" href="{{ url_for('group_files', group_id=group._id) }}">Files</a></li>
+  {% endif %}
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'members' }}" href="{{ url_for('group_members', group_id=group._id) }}">Members</a></li>
+  {% if tab == 'manage' %}<li class="nav-item"><a class="nav-link active" href="#">Manage</a></li>{% endif %}
+</ul>
+{% endif %}

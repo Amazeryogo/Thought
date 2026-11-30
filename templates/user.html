@@ -1,18 +1,22 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="text-center">
-    <h1 class="mb-0" style="font-family: 'Abril Fatface', cursive;">{{ user.username }}</h1>
-</div>
-
-<div class="container py-5">
-    <div class="row justify-content-center">
-        <div class="col-md-10 col-lg-8 col-xl-6">
-            <div class="card rounded-4 shadow-sm">
-                <div class="card-body p-4 d-flex">
-                    <img src="{{ avatar }}" alt="Profile Photo" class="img-fluid rounded-circle mr-4" style="width: 100px; height: 100px; object-fit: cover;">
+{% from "_media.html" import video_strip, photo_strip %}
+<div class="wrap-wide pb-4">
+    <div class="row justify-content-center mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body p-4 d-flex align-items-center">
+                    {% if story_live %}
+                    <a href="{{ url_for('story_view', username=user.username) }}" class="story-ring me-4" title="View stories"><img src="{{ avatar }}" alt="Profile photo" class="avatar" style="width: 100px; height: 100px;"></a>
+                    {% else %}
+                    <img src="{{ avatar }}" alt="Profile photo" class="avatar me-4" style="width: 100px; height: 100px;">
+                    {% endif %}
                     <div class="flex-grow-1">
-                        <p class="text-muted small">{{ user.last_live() }}</p>
+                        {% set badge = user_badge(user._id) %}
+                        <h1 class="h2 mb-0 d-flex align-items-center gap-2">{{ user.display_name or user.username }}{% include "_badge.html" %}</h1>
+                        {% if user.display_name %}<div class="small text-body-secondary">@{{ user.username }}</div>{% endif %}
+                        <p class="text-body-secondary small mb-2">{{ user.last_live() }}</p>
                         <p class="mb-3">{{ aboutme }}</p>
                         <p class="mb-1">
                             <strong>Followers:</strong>
@@ -85,10 +89,8 @@
             </div>
         </div>
     </div>
-</div>
 
-<hr class="my-5">
-
+{% set is_me = user.username == current_user.username %}
 {% if private %}
     <div class="text-center py-5">
         <span class="material-symbols-outlined display-1 text-muted">lock</span>
@@ -96,22 +98,72 @@
         <p class="text-muted">Follow them to see their posts.</p>
     </div>
 {% else %}
-    {% for post in posts %}
-        {% include '_post.html' %}
-    {% endfor %}
-    {% if not posts %}
-        <p class="text-center text-muted">No posts yet.</p>
-    {% endif %}
+    <div class="row g-4">
+        {% if videos or non_videos or is_me %}
+        <aside class="col-lg-5 order-lg-2">
+            <div class="gallery-col">
+                <div class="card gallery-card">
+                    <div class="card-body">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <h2 class="h5 mb-0">Gallery</h2>
+                            {% if is_me %}
+                            <div class="d-flex gap-2">
+                                <a href="{{ url_for('gallery_manage') }}" class="btn btn-outline-dark btn-plus" title="Manage albums" aria-label="Manage albums">
+                                    <span class="material-symbols-outlined">photo_library</span>
+                                </a>
+                                <a href="/upload" class="btn btn-dark btn-plus" title="Add videos or photos" aria-label="Add videos or photos">
+                                    <span class="material-symbols-outlined">add</span>
+                                </a>
+                            </div>
+                            {% endif %}
+                        </div>
+                        {% if albums %}
+                        <div class="media-strip album-chips mb-3">
+                            <button type="button" class="btn btn-sm btn-dark rounded-pill" data-album="">All</button>
+                            {% for a in albums %}<button type="button" class="btn btn-sm btn-outline-dark rounded-pill" data-album="{{ a._id }}" title="{{ a.description }}">{{ a.name }} · {{ a.count }}</button>{% endfor %}
+                        </div>
+                        {% endif %}
+                        {% if videos %}
+                        <div class="eyebrow mb-2">Videos · {{ videos|length }}</div>
+                        {{ video_strip(videos, owner=is_me) }}
+                        {% endif %}
+                        {% if non_videos %}
+                        <div class="eyebrow mb-2 mt-3">Photos · {{ non_videos|length }}</div>
+                        {{ photo_strip(non_videos, owner=is_me) }}
+                        {% endif %}
+                        {% if not videos and not non_videos %}
+                        <p class="text-body-secondary small mb-0">Upload videos and photos to show them here.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </aside>
+        {% endif %}
+        <div class="{{ 'col-lg-7 order-lg-1' if videos or non_videos or is_me else 'col-12' }}">
+            <div class="d-flex align-items-center justify-content-between mx-auto mb-3 pt-lg-3 px-lg-1" style="max-width: 750px;">
+                <h2 class="h5 mb-0">Posts</h2>
+                {% if is_me %}
+                <a href="/upload/post" class="btn btn-dark btn-plus" title="New post" aria-label="New post">
+                    <span class="material-symbols-outlined">add</span>
+                </a>
+                {% endif %}
+            </div>
+            {% for post in posts %}
+                {% include '_post.html' %}
+            {% else %}
+                <p class="text-center text-muted">No posts yet.</p>
+            {% endfor %}
+        </div>
+    </div>
 {% endif %}
+</div>
 
 <div class="modal fade" id="followModal" tabindex="-1" aria-labelledby="followModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-dialog-scrollable">
     <div class="modal-content rounded-4">
       <div class="modal-header">
         <h5 class="modal-title" id="followModalLabel">Follow List</h5>
-        <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-            <span aria-hidden="true">&times;</span>
-        </button>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body" id="followList">
         <p class="text-muted">Loading...</p>
@@ -120,104 +172,12 @@
   </div>
 </div>
 
-<style>
-    .media-aspect-container {
-        position: relative;
-        width: 100%;
-        padding-top: 100%; /* Square Aspect Ratio */
-        overflow: hidden;
-        background-color: #000; /* Black background looks better for video letterboxing */
-        border-radius: 8px;
-        cursor: pointer;
-    }
-
-    .media-content {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        transition: opacity 0.3s ease;
-    }
-
-    /* Dim slightly on hover to signal clickability */
-    .media-aspect-container:hover .media-content {
-        opacity: 0.8;
-    }
-
-    .video-badge {
-        position: absolute;
-        top: 10px;
-        right: 10px;
-        background: rgba(0, 0, 0, 0.7);
-        color: white;
-        padding: 3px 10px;
-        border-radius: 20px;
-        font-size: 0.7rem;
-        z-index: 2;
-        backdrop-filter: blur(4px);
-    }
-</style>
-
-<div class="container mt-5">
-    <h3 class="text-center mb-4" style="font-family: 'Roboto Slab', serif;">📸 Gallery</h3>
-
-    <div class="row g-3">
-        {# --- VIDEOS --- #}
-        {% for vid in videos %}
-        <div class="col-6 col-md-4 col-lg-3">
-            <div class="gallery-card shadow-sm media-trigger position-relative"
-                 data-type="video"
-                 data-src="{{ url_for('render_image', userid=user._id, imageuid=vid) }}">
-                <div class="media-aspect-container">
-                    <span class="video-badge">▶ Video</span>
-                    <video class="media-content" muted preload="metadata">
-                        <source src="{{ url_for('render_image', userid=user._id, imageuid=vid) }}" type="video/mp4">
-                    </video>
-                </div>
-                {% if user.username == current_user.username %}
-                <form action="{{ url_for('delete_image', image_name=vid) }}" method="POST" class="position-absolute bottom-0 right-0 m-2" style="z-index: 3;">
-                    <button type="submit" class="btn btn-danger btn-sm p-0 rounded-circle d-flex align-items-center justify-content-center" style="width: 24px; height: 24px;" onclick="return confirm('Delete this video?')">
-                        <span class="material-symbols-outlined" style="font-size: 16px;">delete</span>
-                    </button>
-                </form>
-                {% endif %}
-            </div>
-        </div>
-        {% endfor %}
-
-        {# --- IMAGES --- #}
-        {% for img in non_videos %}
-        <div class="col-6 col-md-4 col-lg-3">
-            <div class="gallery-card shadow-sm media-trigger position-relative"
-                 data-type="image"
-                 data-src="{{ url_for('render_image', userid=user._id, imageuid=img) }}">
-                <div class="media-aspect-container">
-                    <img src="{{ url_for('render_image', userid=user._id, imageuid=img) }}"
-                         class="media-content" alt="Upload">
-                </div>
-                {% if user.username == current_user.username %}
-                <form action="{{ url_for('delete_image', image_name=img) }}" method="POST" class="position-absolute bottom-0 right-0 m-2" style="z-index: 3;">
-                    <button type="submit" class="btn btn-danger btn-sm p-0 rounded-circle d-flex align-items-center justify-content-center" style="width: 24px; height: 24px;" onclick="return confirm('Delete this image?')">
-                        <span class="material-symbols-outlined" style="font-size: 16px;">delete</span>
-                    </button>
-                </form>
-                {% endif %}
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-</div>
-
 <!-- Lightbox Modal -->
 <div class="modal fade" id="galleryModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content bg-dark border-0">
             <div class="modal-header border-0 pb-0">
-                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
-                    <span aria-hidden="true">&times;</span>
-                </button>
+                <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-0 d-flex justify-content-center align-items-center" id="galleryModalBody" style="min-height: 300px;">
                 <!-- Content injected via JS -->
@@ -227,4 +187,21 @@
 </div>
 
 <script src="{{ url_for('static', filename='js/user.html.js') }}"></script>
+<script>
+  // Album chips filter the gallery tiles in place
+  document.querySelectorAll('.album-chips [data-album]').forEach(chip => chip.addEventListener('click', () => {
+    const id = chip.dataset.album;
+    document.querySelectorAll('.album-chips [data-album]').forEach(c => {
+      c.classList.toggle('btn-dark', c === chip); c.classList.toggle('btn-outline-dark', c !== chip);
+    });
+    document.querySelectorAll('.gallery-col [data-albums]').forEach(tile => {
+      tile.hidden = !!id && !tile.dataset.albums.split(' ').includes(id);
+    });
+    document.querySelectorAll('.gallery-col .media-strip:not(.album-chips)').forEach(strip => {
+      const any = [...strip.children].some(t => !t.hidden);
+      strip.hidden = !any;
+      if (strip.previousElementSibling?.classList.contains('eyebrow')) strip.previousElementSibling.hidden = !any;
+    });
+  }));
+</script>
 {% endblock %}

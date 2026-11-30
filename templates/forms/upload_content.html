@@ -2,20 +2,28 @@
 
 {% block content %}
 
-<div class="container py-5">
+<div class="container pb-5">
     <div class="row justify-content-center">
         <div class="col-md-6 col-lg-5">
-            <div class="card shadow rounded-4">
-                <div class="card-body">
-                    <h2 class="text-center mb-4" style="font-family: 'Abril Fatface', cursive;">
-                        Upload Your Content!!
-                    </h2>
+            <div class="card">
+                <div class="card-body p-4">
+                    <h2 class="mb-1">Upload to your gallery</h2>
+                    <p class="text-body-secondary small mb-4">Videos (MP4, WebM, MOV) and photos (PNG, JPG, GIF, WebP) show up in the gallery on your profile. Videos also appear in your followers' feeds.</p>
                         <form method="post" enctype="multipart/form-data">
-                            <div class="form-group mb-3">
-                                <label for="image">Choose one or more image files</label>
-                                <input type="file" class="form-control" id="media" name="media[]" accept="image/*,video/*" multiple required>
+                            <div class="mb-3">
+                                <label for="media" class="form-label">Choose videos or photos</label>
+                                <input type="file" class="form-control" id="media" name="media[]" accept=".mp4,.webm,.mov,.m4v,.png,.jpg,.jpeg,.gif,.webp" multiple required>
                             </div>
-                            <button type="submit" class="btn btn-primary mt-3 d-flex align-items-center gap-1">
+                            <div class="mb-3">
+                                <label for="album_id" class="form-label">Album <span class="text-body-secondary small">(optional)</span></label>
+                                <select class="form-select" name="album_id" id="album_id" onchange="document.getElementById('newAlbumWrap').hidden = this.value !== '__new__'">
+                                    <option value="">No album</option>
+                                    {% for a in albums %}<option value="{{ a._id }}" {{ 'selected' if a._id == selected_album }}>{{ a.name }}</option>{% endfor %}
+                                    <option value="__new__">New album…</option>
+                                </select>
+                                <div id="newAlbumWrap" class="mt-2" hidden><input class="form-control" name="new_album" maxlength="60" placeholder="Album name"></div>
+                            </div>
+                            <button type="submit" class="btn btn-dark rounded-pill mt-3 d-flex align-items-center gap-1">
                                 <span class="material-symbols-outlined">upload</span> Upload
                             </button>
                         </form>

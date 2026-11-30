@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set me = current_user.username if current_user.is_authenticated else '<username>' %}
+<div class="wrap">
+  <div class="welcome mb-4">
+    <div class="eyebrow mb-2">Help</div>
+    <h1 class="mb-2">Hosting code with git</h1>
+    <p class="text-body-secondary mb-0">Every Thought account can host git repositories. Push and pull with the normal <code>git</code> command over HTTP, and browse files, commits and branches on the site.</p>
+  </div>
+
+  <ul class="nav study-tabs mb-4" role="tablist">
+    <li class="nav-item"><a class="nav-link active" data-bs-toggle="pill" href="#start" role="tab">Get started</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="pill" href="#push" role="tab">Push a project</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="pill" href="#web" role="tab">On the web</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="pill" href="#trouble" role="tab">Troubleshooting</a></li>
+  </ul>
+
+  <div class="tab-content">
+    <div class="tab-pane fade show active" id="start" role="tabpanel">
+      <div class="card mb-3"><div class="card-body p-4">
+        <h2 class="h5">1. Create a repository</h2>
+        <p class="mb-0">Go to {% if current_user.is_authenticated %}<a href="{{ url_for('user_repos', username=me) }}">your repositories</a>{% else %}your repositories{% endif %} and choose <strong>New Repository</strong>. Names can use letters, numbers, <code>.</code>, <code>-</code> and <code>_</code>.</p>
+      </div></div>
+
+      <div class="card mb-3"><div class="card-body p-4">
+        <h2 class="h5">2. Your clone URL</h2>
+        <p>Each repository lives at:</p>
+        <pre class="code-block p-3 small">{{ host }}/git/{{ me }}/&lt;repo&gt;.git</pre>
+        <p class="mb-0 small text-body-secondary">The repository page shows it under <strong>Clone</strong>, with a copy button.</p>
+      </div></div>
+
+      <div class="card mb-3"><div class="card-body p-4">
+        <h2 class="h5">3. Sign in with your git token</h2>
+        <p>Anyone who can see a repository can clone it. Pushing needs your username and your <strong>git token</strong> (not your Thought password). When git asks:</p>
+        <div class="row g-2 mb-3">
+          <div class="col-sm-6"><div class="stat-tile p-3 h-100"><div class="eyebrow">Username</div><code>{{ me }}</code></div></div>
+          <div class="col-sm-6"><div class="stat-tile p-3 h-100"><div class="eyebrow">Password</div>{% if current_user.is_authenticated %}your token from <a href="/settings">Settings</a>{% else %}your git token, from Settings{% endif %}</div></div>
+        </div>
+        <p class="small text-body-secondary mb-1">To stop git asking every time, let it remember the token:</p>
+        <pre class="code-block p-3 small mb-0">git config --global credential.helper store   # or "osxkeychain" on a Mac</pre>
+      </div></div>
+    </div>
+
+    <div class="tab-pane fade" id="push" role="tabpanel">
+      <div class="card mb-3"><div class="card-body p-4">
+        <h2 class="h5">A new project</h2>
+        <pre class="code-block p-3 small mb-0">echo "# my-project" &gt;&gt; README.md
+git init -b main
+git add .
+git commit -m "first commit"
+git remote add origin {{ host }}/git/{{ me }}/my-project.git
+git push -u origin main</pre>
+      </div></div>
+      <div class="card mb-3"><div class="card-body p-4">
+        <h2 class="h5">A project that already uses git</h2>
+        <p class="small text-body-secondary">If <code>origin</code> already points somewhere else (like GitHub), add Thought as a second remote:</p>
+        <pre class="code-block p-3 small mb-0">git remote add thought {{ host }}/git/{{ me }}/my-project.git
+git push -u thought main      # one branch
+git push thought --all        # every branch
+git push thought --tags       # tags</pre>
+      </div></div>
+      <div class="card mb-3"><div class="card-body p-4">
+        <h2 class="h5">Cloning and staying up to date</h2>
+        <pre class="code-block p-3 small mb-0">git clone {{ host }}/git/{{ me }}/my-project.git
+git pull
+git fetch --all</pre>
+      </div></div>
+    </div>
+
+    <div class="tab-pane fade" id="web" role="tabpanel">
+      <div class="card"><div class="card-body p-4">
+        <div class="set-row"><span class="material-symbols-outlined feature-icon">folder_open</span><div><strong>Browse</strong><div class="small text-body-secondary">Explore files on any branch. A README is shown on the repository's front page.</div></div></div>
+        <div class="set-row"><span class="material-symbols-outlined feature-icon">history</span><div><strong>Commits</strong><div class="small text-body-secondary">See the history of each branch and open a commit to read its diff.</div></div></div>
+        <div class="set-row"><span class="material-symbols-outlined feature-icon">edit</span><div><strong>Edit in the browser</strong><div class="small text-body-secondary">Owners can edit a file or create a new one and commit it with a message. This works on empty repositories too.</div></div></div>
+        <div class="set-row"><span class="material-symbols-outlined feature-icon">download</span><div><strong>Raw files</strong><div class="small text-body-secondary">Every file has a Raw link to view or download it.</div></div></div>
+      </div></div>
+    </div>
+
+    <div class="tab-pane fade" id="trouble" role="tabpanel">
+      <div class="card"><div class="card-body p-4">
+        <h2 class="h6"><code>error: src refspec main does not match any</code></h2>
+        <p class="small">There's no local branch called <code>main</code>. Either nothing is committed yet (make a commit first), or the branch is called something else, often <code>master</code>. Run <code>git branch -M main</code> to rename it, then push again.</p>
+        <h2 class="h6 mt-4"><code>Authentication failed</code></h2>
+        <p class="small">Use the git token from Settings as the password, not your Thought password. Only a repository's owner can push to it. If git saved a wrong password, remove it from your credential helper and try again.</p>
+        <h2 class="h6 mt-4"><code>warning: You appear to have cloned an empty repository</code></h2>
+        <p class="small">Nothing has been pushed yet. Push a first commit, or create a file on the repository page.</p>
+        <h2 class="h6 mt-4"><code>remote origin already exists</code></h2>
+        <p class="small mb-0">This project already has a remote called <code>origin</code>. Add Thought under another name, like <code>git remote add thought …</code>, and push to that.</p>
+      </div></div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,26 +1,71 @@
 {% extends "base.html" %}
+{% from "_media.html" import video_strip %}
 
 {% block content %}
-    {% if not title %}
-    <!-- make a welcome section -->
-    <div class="card">
-  <div class="card-body">
-    <h1 class="card-title" style="text-align: center;font-family: 'Abril Fatface', cursive;">Thought</h1>
-    <h6 class="card-text" style="text-align: center;font-family: 'PT Sans', sans-serif;">An experimental micro-blogging service to expand and share your thoughts</h6>
-    <div class="card-footer text-muted card-footer bg-transparent" style="text-align: center">
-      <a href="{{ url_for('login') }}" class="btn btn-primary">Login</a>
-      <a href="https://github.com/Amazeryogo/Thought" class="btn btn-primary">Github</a>
-  </div>
-</div>
-</div>
-    {% else %}
-    <div class="text-center mb-4">
-        <h2 style="font-family: 'Abril Fatface', cursive;">{{ title }}</h2>
+<div class="wrap-wide">
+    <div class="row g-4">
+        {% if feed_videos %}
+        <aside class="col-lg-4 order-lg-2">
+            <div class="gallery-col">
+                <div class="card gallery-card">
+                    <div class="card-body">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <h2 class="h5 mb-0">Videos</h2>
+<a href="/upload" class="btn btn-outline-dark btn-plus" title="Add videos or photos" aria-label="Add videos or photos">
+                                <span class="material-symbols-outlined">add</span>
+                            </a>
+                        </div>
+                        {{ video_strip(feed_videos, 'stack-lg', show_user=True) }}
+                    </div>
+                </div>
+            </div>
+        </aside>
+        {% endif %}
+        <div class="{{ 'col-lg-8 order-lg-1' if feed_videos else 'col-12' }}">
+            {% if stories %}
+            <div class="stories-bar mx-auto mb-3" style="max-width: 750px;" aria-label="Stories">
+                {% for s in stories %}
+                {% if loop.first %}
+                <a class="story-item" href="{{ url_for('story_view', username=s.username) if s.count else url_for('story_new') }}" title="{{ 'Your story' if s.count else 'Add a story' }}">
+                    {% if s.count %}
+                    <span class="story-ring seen"><img src="{{ User.avatar(s.user_id) }}" alt=""></span>
+                    {% else %}
+                    <span class="story-add"><img src="{{ User.avatar(s.user_id) }}" alt=""><span class="plus material-symbols-outlined">add</span></span>
+                    {% endif %}
+                    <span class="name">Your story</span>
+                </a>
+                {% if s.count %}
+                <a class="story-item" href="{{ url_for('story_new') }}" title="Add to your story">
+                    <span class="story-add"><span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-body-tertiary" style="width:58px;height:58px;"><span class="material-symbols-outlined">add</span></span></span>
+                    <span class="name">Add</span>
+                </a>
+                {% endif %}
+                {% else %}
+                <a class="story-item" href="{{ url_for('story_view', username=s.username) }}">
+                    <span class="story-ring {{ 'seen' if s.seen }}"><img src="{{ User.avatar(s.user_id) }}" alt=""></span>
+                    <span class="name">{{ s.username }}</span>
+                </a>
+                {% endif %}
+                {% endfor %}
+            </div>
+            {% endif %}
+            <div class="d-flex justify-content-between align-items-center mx-auto mb-4" style="max-width: 750px;">
+                <h2 class="mb-0">{{ title or 'Home' }}</h2>
+                {% if not title %}
+                <a href="/upload/post" class="btn btn-dark rounded-pill px-3">
+                    <span class="material-symbols-outlined me-1 fs-5">post_add</span>New post
+                </a>
+                {% endif %}
+            </div>
+            {% for post in posts %}
+            {% include '_post.html' %}
+            {% else %}
+            <div class="text-center text-body-secondary py-5">
+                <span class="material-symbols-outlined display-4">forum</span>
+                <p class="mt-2">Nothing here yet. <a href="/explore">Explore</a> to find people to follow.</p>
+            </div>
+            {% endfor %}
+        </div>
     </div>
-    {% endif %}
-    {% for post in posts %}
-    {% include '_post.html' %}
-    {% endfor %}
-        <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0/css/bootstrap.min.css" integrity="sha384-Gn5384xqQ1aoWXA+058RXPxPg6fy4IWvTNh0E263XmFcJlSAwiGgFAW/dAiS6JXm" crossorigin="anonymous">
-
+</div>
 {% endblock %}

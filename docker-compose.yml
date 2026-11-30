@@ -7,11 +7,21 @@ services:
     environment:
       - SECRET_KEY
       - OPENROUTER_API_KEY
+      - QUIZ_API_BASE
+      - QUIZ_API_KEY
+      - QUIZ_MODEL
+      - MAIL_SERVER
+      - MAIL_PORT
+      - MAIL_USE_SSL
       - MAIL_USERNAME
       - MAIL_PASSWORD
+      - MAIL_DEFAULT_SENDER
+      - PUBLIC_URL
+      - MODERATION_PASSWORD
     volumes:
       - ./DB:/app/DB
       - ./IMAGES:/app/IMAGES
       - ./repos:/app/repos
       - ./QUIZ:/app/QUIZ
+      - ./FILES:/app/FILES
     restart: unless-stopped

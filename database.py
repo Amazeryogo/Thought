@@ -8,6 +8,9 @@ from datetime import datetime
 from copy import deepcopy
 from queue import Queue, Empty
 
+# Errors travel under a key no document can have, so a stored field called "error" isn't mistaken for one
+DB_ERROR_KEY = "__db_error__"
+
 ASCENDING = 1
 DESCENDING = -1
 PORT = 9001
@@ -111,8 +114,8 @@ class Collection:
 
                 _pool.release_connection(conn)
                 response = json.loads(response_data.decode('utf-8'))
-                if isinstance(response, dict) and 'error' in response:
-                    raise DatabaseError(response['error'])
+                if isinstance(response, dict) and DB_ERROR_KEY in response:
+                    raise DatabaseError(response[DB_ERROR_KEY])
                 return self._deserialize_response(response)
             except (socket.error, json.JSONDecodeError) as e:
                 _pool.drop_connection(conn)

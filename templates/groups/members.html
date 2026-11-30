@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+
+  {% if 'invite' in my_perms %}
+  <div class="card mb-3"><div class="card-body p-4">
+    <h2 class="h5">Invite people</h2>
+    <form action="{{ url_for('group_invite', group_id=group._id) }}" method="POST" class="d-flex gap-2 mb-3">
+      <input class="form-control rounded-pill" name="username" placeholder="Username" required>
+      <button class="btn btn-dark rounded-pill px-3">Invite</button>
+    </form>
+    {% if invite_url %}
+    <label class="form-label small mb-1">Or share this link. Anyone with it can join.</label>
+    <div class="d-flex gap-2">
+      <input class="form-control form-control-sm font-monospace" id="inviteUrl" value="{{ invite_url }}" readonly>
+      <button class="btn btn-sm btn-outline-dark rounded-pill" type="button" onclick="navigator.clipboard.writeText(document.getElementById('inviteUrl').value); this.textContent='Copied'">Copy</button>
+      <form action="{{ url_for('group_reset_invite_link', group_id=group._id) }}" method="POST" onsubmit="return confirm('Make a new link? The old one will stop working.')">
+        <button class="btn btn-sm btn-outline-dark rounded-pill text-nowrap">New link</button>
+      </form>
+    </div>
+    {% endif %}
+    {% if group.invites %}<p class="small text-body-secondary mt-3 mb-0">{{ group.invites|length }} invite{{ 's' if group.invites|length != 1 }} waiting for an answer.</p>{% endif %}
+  </div></div>
+  {% endif %}
+
+  <div class="card overflow-hidden">
+    <div class="list-group list-group-flush">
+      {% for m in members %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <img src="{{ User.avatar(m._id) }}" class="avatar" style="width: 32px; height: 32px;" alt="">
+        <div class="flex-grow-1 min-w-0">
+          <a href="/{{ m.username }}" class="fw-bold">{{ m.username }}</a>
+          {% if m.role == 'owner' %}<span class="badge text-bg-dark ms-1">Owner</span>{% elif m.role == 'mod' %}<span class="badge text-bg-secondary ms-1">Moderator</span>{% endif %}
+          {% if m.extra %}<div class="small text-body-secondary">Can also: {{ m.extra|join(', ') }}</div>{% endif %}
+        </div>
+        {% if 'manage_members' in my_perms and m.role == 'member' %}
+        <form action="{{ url_for('group_remove_member', group_id=group._id, user_id=m._id) }}" method="POST" onsubmit="return confirm(this.dataset.confirm)" data-confirm="Remove {{ m.username }} from the community?">
+          <button class="btn btn-sm btn-outline-danger rounded-pill">Remove</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

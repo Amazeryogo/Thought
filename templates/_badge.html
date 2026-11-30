@@ -1,0 +1,2 @@
+{# Verified / team badge after a name; expects `badge` from user_badge(). #}
+{% if badge == 'team' %}<span class="material-symbols-outlined name-badge team" title="{{ TEAM_NAME }}">verified_user</span>{% elif badge == 'verified' %}<span class="material-symbols-outlined name-badge" title="Verified">verified</span>{% endif %}

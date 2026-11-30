@@ -1,33 +1,41 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-5">
-    <nav aria-label="breadcrumb">
-      <ol class="breadcrumb">
-        <li class="breadcrumb-item"><a href="{{ url_for('user_repos', username=repo.owner) }}">{{ repo.owner }}'s Repos</a></li>
-        <li class="breadcrumb-item"><a href="{{ url_for('repo_view', username=repo.owner, reponame=repo.name) }}">{{ repo.name }}</a></li>
-        <li class="breadcrumb-item active" aria-current="page">Edit {{ path }}</li>
-      </ol>
-    </nav>
+<div class="wrap">
+  {% set tab = 'code' %}
+  {% set crumbs = [('New file' if is_new else 'Edit ' ~ path, '')] %}
+  {% include "repo/_header.html" %}
 
-    <div class="card shadow-sm rounded-4 mt-4">
-        <div class="card-body p-4">
-            <h2 class="mb-4" style="font-family: 'Abril Fatface', cursive;">Edit File</h2>
-            <form method="POST">
-                <div class="mb-3">
-                    <label for="path" class="form-label">File Path / Name</label>
-                    <input type="text" class="form-control" id="path" name="path" value="{{ path }}" required>
-                </div>
-                <div class="mb-3">
-                    <label for="content" class="form-label">Content</label>
-                    <textarea class="form-control bg-dark text-light" id="content" name="content" rows="15" style="font-family: monospace;">{{ content }}</textarea>
-                </div>
-                <div class="d-flex justify-content-end gap-2 mt-4">
-                    <a href="{{ url_for('repo_blob', username=repo.owner, reponame=repo.name, ref=ref, path=path) }}" class="btn btn-secondary mr-2">Cancel</a>
-                    <button type="submit" class="btn btn-primary">Commit Changes</button>
-                </div>
-            </form>
+  <div class="card">
+    <div class="card-body p-4">
+      <form method="POST">
+        <div class="mb-3">
+          <label for="path" class="form-label">File path <span class="text-body-secondary small">on {{ ref }}</span></label>
+          <input type="text" class="form-control font-monospace" id="path" name="path" value="{{ path }}" placeholder="docs/notes.md" required autofocus>
         </div>
+        <div class="mb-3">
+          <label for="content" class="form-label">Content</label>
+          <textarea class="form-control font-monospace" id="content" name="content" rows="18" spellcheck="false" style="font-size: .85rem;">{{ content }}</textarea>
+        </div>
+        <div class="mb-3">
+          <label for="message" class="form-label">Commit message</label>
+          <input type="text" class="form-control" id="message" name="message" placeholder="{{ 'Create file' if is_new else 'Update ' ~ path }}">
+        </div>
+        <div class="d-flex justify-content-end gap-2">
+          <a href="{{ url_for('repo_view', username=owner_name, reponame=repo.name, ref=ref) if is_new else url_for('repo_blob', username=owner_name, reponame=repo.name, ref=ref, path=path) }}" class="btn btn-outline-dark rounded-pill">Cancel</a>
+          <button type="submit" class="btn btn-dark rounded-pill">Commit</button>
+        </div>
+      </form>
     </div>
+  </div>
 </div>
+<script>
+  // Tab inserts spaces instead of leaving the textarea
+  document.getElementById('content').addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.shiftKey) return;
+    e.preventDefault();
+    const t = e.target, s = t.selectionStart;
+    t.setRangeText('    ', s, t.selectionEnd, 'end');
+  });
+</script>
 {% endblock %}

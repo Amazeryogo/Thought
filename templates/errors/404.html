@@ -3,12 +3,12 @@
 {% block content %}
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Slab&display=swap" rel="stylesheet">
 
-<div class="container py-5 text-center">
-    <h1 class="display-4 mb-4" style="font-family: 'Roboto Slab', serif;">
+<div class="container pb-5 text-center">
+    <h1 class="display-4 mb-4">
         😕 Uh oh, something went wrong...
     </h1>
     <p class="lead text-muted mb-4">The page you’re looking for might be missing, broken, or temporarily unavailable.</p>
-    <a href="{{ url_for('home') }}" class="btn btn-primary">
+    <a href="{{ url_for('home') }}" class="btn btn-dark rounded-pill">
         <span class="material-symbols-outlined align-middle">arrow_back</span>
         <span class="align-middle">Go Home</span>
     </a>

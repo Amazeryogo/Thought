@@ -6,6 +6,7 @@ from flask_mail import Message as FlaskMessage
 from core import app, mail
 import uuid
 import re
+import html
 from datetime import datetime as bruh
 
 class User(UserMixin):
@@ -190,32 +191,65 @@ class User(UserMixin):
     def email(self):
         return self.email
 
-    def get_reset_token(self, expires_sec=1800):
-        s = Serializer(app.config['SECRET_KEY'])
-        return s.dumps({'user_id': self.get_id()})
+    RESET_TOKEN_SECONDS = 1800
+
+    def get_reset_token(self):
+        s = Serializer(app.config['SECRET_KEY'], salt='password-reset')
+        # Part of the current password hash goes in the token, so a link stops working once it's used
+        return s.dumps({'user_id': self.get_id(), 'pw': (self.password or '')[-12:]})
 
     @staticmethod
     def verify_reset_token(token):
-        s = Serializer(app.config['SECRET_KEY'])
+        s = Serializer(app.config['SECRET_KEY'], salt='password-reset')
         try:
-            user_id = s.loads(token)['user_id']
-        except:
+            data = s.loads(token, max_age=User.RESET_TOKEN_SECONDS)
+        except Exception:
             return None
-        return User.get_by_id(user_id)
+        user = User.get_by_id(data.get('user_id'))
+        if not user or data.get('pw') != (user.password or '')[-12:]:
+            return None
+        return user
 
     @classmethod
     def reset_password(cls, email):
+        """Email a reset link if an account uses this address. Sending happens in the background."""
         user = cls.get_by_email(email)
-        if user:
-            token = user.get_reset_token()
-            msg = FlaskMessage('Password Reset Request',
-                              sender='noreply@demo.com',
-                              recipients=[user.email])
-            msg.body = f'''To reset your password, visit the following link:
-{url_for('reset_token', token=token, _external=True)}
-If you did not make this request then simply ignore this email and no changes will be made.
+        if not user:
+            return
+        token = user.get_reset_token()
+        base = app.config['PUBLIC_URL']
+        link = base + url_for('reset_token', token=token) if base else url_for('reset_token', token=token, _external=True)
+        minutes = cls.RESET_TOKEN_SECONDS // 60
+
+        if not app.config['MAIL_CONFIGURED']:
+            print(f"[password reset] Mail is not configured. Reset link for {user.username}: {link}", flush=True)
+            return
+
+        msg = FlaskMessage('Reset your Thought password', recipients=[user.email])
+        msg.body = f'''Hi {user.username},
+
+Someone asked to reset the password for your Thought account. To choose a new one, open this link:
+
+{link}
+
+The link works once and expires in {minutes} minutes. If you didn't ask for this, ignore this email and your password stays the same.
 '''
-            mail.send(msg)
+        msg.html = f'''<div style="font-family:ui-monospace,Menlo,monospace;max-width:520px;margin:auto;padding:24px;color:#1d1d1d">
+<h2 style="margin:0 0 12px">Reset your password</h2>
+<p>Hi {html.escape(user.username)},</p>
+<p>Someone asked to reset the password for your Thought account.</p>
+<p style="margin:24px 0"><a href="{link}" style="background:#1d1d1d;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none">Choose a new password</a></p>
+<p style="color:#666;font-size:13px">The link works once and expires in {minutes} minutes. If you didn't ask for this, ignore this email and your password stays the same.</p>
+</div>'''
+
+        def send(message):
+            with app.app_context():
+                try:
+                    mail.send(message)
+                except Exception as e:
+                    print(f"[password reset] Could not send email to user {user.username}: {e}", flush=True)
+        import threading
+        threading.Thread(target=send, args=(msg,), daemon=True).start()
 def get_idd(username):
     user = db.userdb.find_one({"username": re.compile(f"^{re.escape(username)}$", re.I)})
     return user['_id'] if user else None
@@ -433,6 +467,7 @@ class Post:
         self.edit_history = kwargs.get('edit_history', [])
         self.reactions = kwargs.get('reactions', {})
         self.views = kwargs.get('views', 0)
+        self.group_id = kwargs.get('group_id')
 
     def json(self):
         return {
@@ -452,7 +487,8 @@ class Post:
             "is_draft": self.is_draft,
             "edit_history": self.edit_history,
             "reactions": self.reactions,
-            "views": self.views
+            "views": self.views,
+            "group_id": self.group_id
         }
 
     @classmethod

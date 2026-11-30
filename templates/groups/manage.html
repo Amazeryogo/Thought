@@ -1,35 +1,101 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="container py-4">
-    <h2 class="mb-4">Manage Community: {{ group.name }}</h2>
+<div class="wrap">
+  {% include "groups/_header.html" %}
 
-    <div class="row">
-        <div class="col-md-8">
-            <h4>Join Requests</h4>
-            <div class="list-group shadow-sm rounded-4 overflow-hidden">
-                {% for r in requests %}
-                    <div class="list-group-item d-flex align-items-center p-3">
-                        <img src="{{ User.avatar(r._id) }}" class="rounded-circle me-3" style="width: 45px; height: 45px; object-fit: cover;">
-                        <div class="flex-grow-1">
-                            <h6 class="mb-0"><a href="/{{ r.username }}">{{ r.username }}</a></h6>
-                            <small class="text-muted">{{ r.aboutme|truncate(50) }}</small>
-                        </div>
-                        <div>
-                            <form action="{{ url_for('handle_group_request', action='accept', group_id=group._id, user_id=r._id) }}" method="POST" style="display: inline;">
-                                <button class="btn btn-sm btn-success">Accept</button>
-                            </form>
-                            <form action="{{ url_for('handle_group_request', action='reject', group_id=group._id, user_id=r._id) }}" method="POST" style="display: inline;">
-                                <button class="btn btn-sm btn-outline-danger">Reject</button>
-                            </form>
-                        </div>
-                    </div>
-                {% endfor %}
-                {% if not requests %}
-                    <div class="list-group-item text-center py-4">No pending requests</div>
-                {% endif %}
-            </div>
-        </div>
+  {% if is_manager or 'approve_requests' in my_perms %}
+  <div class="card mb-3" id="requests"><div class="card-body p-4">
+    <h2 class="h5">Join requests</h2>
+    {% for r in requests %}
+    <div class="d-flex align-items-center gap-2 py-2 border-top">
+      <img src="{{ User.avatar(r._id) }}" class="avatar" style="width: 32px; height: 32px;" alt="">
+      <a href="/{{ r.username }}" class="fw-bold flex-grow-1">{{ r.username }}</a>
+      <form action="{{ url_for('handle_group_request', action='accept', group_id=group._id, user_id=r._id) }}" method="POST"><button class="btn btn-sm btn-dark rounded-pill">Accept</button></form>
+      <form action="{{ url_for('handle_group_request', action='reject', group_id=group._id, user_id=r._id) }}" method="POST"><button class="btn btn-sm btn-outline-dark rounded-pill">Decline</button></form>
     </div>
+    {% else %}
+    <p class="small text-body-secondary mb-0">No pending requests.</p>
+    {% endfor %}
+  </div></div>
+  {% endif %}
+
+  {% if is_manager %}
+  <div class="card mb-3"><div class="card-body p-4">
+    <h2 class="h5">Settings</h2>
+    <form action="{{ url_for('group_settings', group_id=group._id) }}" method="POST">
+      <div class="mb-3"><label class="form-label">Name</label><input class="form-control" name="name" value="{{ group.name }}" maxlength="60" required></div>
+      <div class="mb-3"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="2" maxlength="500">{{ group.description or '' }}</textarea></div>
+      <div class="mb-3">
+        <label class="form-label d-block">Who can join</label>
+        {% for key, label in VISIBILITIES.items() %}
+        <div class="form-check form-check-inline">
+          <input class="form-check-input" type="radio" name="visibility" id="vis-{{ key }}" value="{{ key }}" {{ 'checked' if group.visibility == key }}>
+          <label class="form-check-label" for="vis-{{ key }}">{{ label }}</label>
+        </div>
+        {% endfor %}
+        <div class="form-text">Public: anyone can join and read posts. Invite only: people need an invite or the invite link, and only members can read anything.</div>
+        <div class="form-check mt-2">
+          <input class="form-check-input" type="checkbox" name="allow_requests" id="allowReq" {{ 'checked' if group.allow_requests }}>
+          <label class="form-check-label" for="allowReq">Invite only: let people request to join</label>
+        </div>
+      </div>
+      <div class="mb-3">
+        <label class="form-label d-block">What every member can do</label>
+        <div class="d-flex flex-wrap gap-3">
+          {% for key, info in GROUP_PERMS.items() %}
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="member_perms" value="{{ key }}" id="mp-{{ key }}" {{ 'checked' if key in group.member_perms }}>
+            <label class="form-check-label small" for="mp-{{ key }}" title="{{ info[1] }}">{{ info[0] }}</label>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      <button class="btn btn-dark rounded-pill px-4">Save settings</button>
+    </form>
+  </div></div>
+
+  <div class="card mb-3" id="members"><div class="card-body p-4">
+    <h2 class="h5">Member permissions</h2>
+    <p class="small text-body-secondary">Give individual members more than the defaults above. Moderators get every permission.</p>
+    {% for m in members %}
+    <form action="{{ url_for('group_member_perms', group_id=group._id, user_id=m._id) }}" method="POST" class="border-top py-3">
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <img src="{{ User.avatar(m._id) }}" class="avatar" style="width: 28px; height: 28px;" alt="">
+        <a href="/{{ m.username }}" class="fw-bold">{{ m.username }}</a>
+        {% if m.role == 'mod' %}<span class="badge text-bg-secondary">Moderator</span>{% endif %}
+      </div>
+      {% if m.role != 'mod' %}
+      <div class="d-flex flex-wrap gap-3 mb-2">
+        {% for key, info in GROUP_PERMS.items() %}
+        {% set default = key in group.member_perms %}
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="perm" value="{{ key }}" id="p-{{ m._id }}-{{ key }}" {{ 'checked disabled' if default else ('checked' if key in m.perms) }}>
+          <label class="form-check-label small" for="p-{{ m._id }}-{{ key }}" title="{{ 'Every member has this' if default else info[1] }}">{{ info[0] }}</label>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <div class="d-flex flex-wrap gap-2">
+        {% if m.role != 'mod' %}<button class="btn btn-sm btn-dark rounded-pill">Save</button>
+        <button class="btn btn-sm btn-outline-dark rounded-pill" name="preset" value="mod">Make moderator</button>
+        {% else %}<button class="btn btn-sm btn-outline-dark rounded-pill" name="preset" value="member">Make regular member</button>{% endif %}
+      </div>
+    </form>
+    {% else %}
+    <p class="small text-body-secondary mb-0">No other members yet. Invite people from the Members tab.</p>
+    {% endfor %}
+  </div></div>
+
+  <div class="card border-danger-subtle"><div class="card-body p-4">
+    <h2 class="h5 text-danger">Delete community</h2>
+    <p class="small text-body-secondary">This deletes its posts, chat and files for everyone. It can't be undone.</p>
+    <form action="{{ url_for('group_delete', group_id=group._id) }}" method="POST" class="d-flex gap-2">
+      <input class="form-control" name="confirm_name" placeholder="Type {{ group.name }} to confirm" required>
+      <button class="btn btn-outline-danger rounded-pill text-nowrap">Delete</button>
+    </form>
+    <a class="small d-inline-block mt-3" href="{{ url_for('group_stats', group_id=group._id) }}">View analytics</a>
+  </div></div>
+  {% endif %}
 </div>
 {% endblock %}

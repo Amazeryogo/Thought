@@ -27,6 +27,7 @@ class PostForm(FlaskForm):
     post_to = SelectField('Post To', choices=[('account', 'My Account')])
     is_poll = BooleanField('Create Poll')
     poll_options = StringField('Poll Options (comma separated)')
+    poll_multiple = BooleanField('Allow multiple choices')
     is_draft = BooleanField('Save as Draft')
     submit = SubmitField('Post')
 

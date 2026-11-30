@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+
+  {% if 'upload_files' in my_perms %}
+  <div class="card mb-3"><div class="card-body p-4">
+    <form action="{{ url_for('group_files_upload', group_id=group._id) }}" method="POST" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-center">
+      <input type="file" name="files" class="form-control flex-grow-1" style="max-width: 100%; width: auto;" multiple required>
+      <button class="btn btn-dark rounded-pill px-3">Upload</button>
+    </form>
+    <div class="small text-body-secondary mt-2">Up to {{ max_file|filesize }} per file. {{ used|filesize }} of {{ quota|filesize }} used by this community.</div>
+  </div></div>
+  {% endif %}
+
+  <div class="card overflow-hidden">
+    <div class="list-group list-group-flush">
+      {% for f in files %}
+      <div class="list-group-item d-flex align-items-center gap-2">
+        <span class="material-symbols-outlined" style="color: var(--accent);">{{ file_icon(f) }}</span>
+        <div class="flex-grow-1 min-w-0">
+          <a class="fw-bold d-block text-truncate" href="{{ url_for('group_file_raw', group_id=group._id, file_id=f._id) }}" target="_blank" rel="noopener">{{ f.name }}.{{ f.ext }}</a>
+          <div class="small text-body-secondary">{{ f.size|filesize }} · {{ f.uploader }} · {{ f.uploaded_at|format_timestamp }}{% if f.downloads %} · {{ f.downloads }} download{{ 's' if f.downloads != 1 }}{% endif %}</div>
+        </div>
+        <a class="btn btn-sm btn-outline-dark rounded-pill" href="{{ url_for('group_file_raw', group_id=group._id, file_id=f._id, dl=1) }}" title="Download"><span class="material-symbols-outlined fs-6 align-middle">download</span></a>
+        {% if f.user_id == current_user._id or 'moderate' in my_perms %}
+        <form action="{{ url_for('group_file_delete', group_id=group._id, file_id=f._id) }}" method="POST" onsubmit="return confirm(this.dataset.confirm)" data-confirm="Delete {{ f.name }}?">
+          <button class="btn btn-sm btn-outline-danger rounded-pill" title="Delete"><span class="material-symbols-outlined fs-6 align-middle">delete</span></button>
+        </form>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="list-group-item text-center text-body-secondary py-5">No files shared yet.</div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}
