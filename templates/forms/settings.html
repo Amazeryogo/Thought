@@ -19,12 +19,23 @@
                         {{ wtf.render_field(form.is_private) }}
 
                         <div class="mb-3">
-                            <label for="pfp" class="form-label">Profile Picture</label>
-                            <input type="file" class="form-control" name="pfp" id="pfp" accept="image/*">
+                            <label for="pfp" class="form-label">Profile picture or video</label>
+                            <input type="file" class="form-control" name="pfp" id="pfp" accept=".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.m4v">
+                            <div class="form-text">A photo, or a video (MP4, WebM, MOV). Videos become a looping animated picture: the first 6 seconds, no sound.</div>
                         </div>
 
                         {{ wtf.render_field(form.submit, class_="btn btn-dark rounded-pill w-100") }}
                     </form>
+
+                    <hr class="my-4">
+                    <h2 class="h6 mb-3">Your space</h2>
+                    {% set rows = ([('Storage', storage_used, storage_quota, 'Files, gallery and post images')] if storage_quota is defined else []) + [('Text', text_usage()[0], text_usage()[1], 'Posts, comments and messages')] %}
+                    {% for label, used, total, note in rows %}
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between small"><span>{{ label }} <span class="text-body-secondary">· {{ note }}</span></span><span>{{ used|filesize }} of {{ total|filesize }}</span></div>
+                        <div class="progress mt-1" style="height: 6px;"><div class="progress-bar" style="width: {{ [used / total * 100, 100]|min }}%; background: var(--accent);"></div></div>
+                    </div>
+                    {% endfor %}
 
                     <hr class="my-4">
 

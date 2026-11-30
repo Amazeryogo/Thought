@@ -6,6 +6,34 @@
     <!-- Display the post -->
     {% include '_post.html' %}
 
+    {% if post.edit_history %}
+    <details class="card my-3" id="history">
+        <summary class="card-header py-3 d-flex align-items-center gap-2" style="cursor: pointer; list-style: none;">
+            <span class="material-symbols-outlined fs-5">history</span>
+            <span class="fw-semibold">Edit history</span>
+            <span class="text-body-secondary small">· edited {{ post.edit_history|length }} time{{ 's' if post.edit_history|length != 1 }}</span>
+        </summary>
+        <div class="card-body">
+            {% set versions = post.edit_history|reverse|list %}
+            {% for v in versions %}
+            <div class="{{ 'border-top pt-3 mt-3' if not loop.first }}">
+                <div class="small text-body-secondary mb-1">
+                    Version {{ versions|length - loop.index + 1 }} · replaced {{ v.timestamp.strftime('%b %d, %Y %H:%M') if v.timestamp.strftime is defined else v.timestamp }}
+                </div>
+                <div class="fw-semibold">{{ v.title }}</div>
+                <div style="white-space: pre-wrap;">{{ v.content }}</div>
+                {% if v.images %}
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    {% for url in v.images %}{% if url.rsplit('.', 1)[-1].lower() not in ['mp4', 'webm', 'mov', 'm4v'] %}<img src="{{ url }}" alt="" style="width: 64px; height: 64px; object-fit: cover; border-radius: .4rem;" onerror="this.remove()">{% endif %}{% endfor %}
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </details>
+    <script>if (location.hash === '#history') document.getElementById('history').open = true;</script>
+    {% endif %}
+
     <!-- New Comment Form -->
     <div class="card my-4">
         <h5 class="card-header py-3">Leave a comment</h5>

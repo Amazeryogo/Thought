@@ -1,8 +1,8 @@
 FROM python:3.12-slim
 
-# git is needed for the repository hosting feature
+# git is needed for repository hosting, ffmpeg to turn video avatars into animated WebP
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

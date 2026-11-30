@@ -3,7 +3,7 @@ set -e
 
 mkdir -p DB "$IMAGES_PATH" "$REPOS_PATH" "$QUIZ_PATH" "$FILES_PATH"
 
-# core.py reads the Flask secret from secretkey.txt. Use $SECRET_KEY if given,
+# thought/core.py reads the Flask secret from secretkey.txt. Use $SECRET_KEY if given,
 # otherwise generate one once and keep it in the DB volume so logins survive restarts.
 if [ -n "$SECRET_KEY" ]; then
     printf '%s' "$SECRET_KEY" > secretkey.txt
@@ -14,7 +14,7 @@ else
     cp DB/.secretkey secretkey.txt
 fi
 
-python3 database_server.py &
+python3 -m thought.database_server &
 
 # Wait for DB to be ready
 echo "Waiting for database server to start..."

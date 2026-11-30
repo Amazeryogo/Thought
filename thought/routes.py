@@ -1,5 +1,5 @@
-from models import *
-from forms import *
+from thought.models import *
+from thought.forms import *
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash
 import re
@@ -10,34 +10,14 @@ import markdown
 import json
 from datetime import datetime as dt, timedelta
 from flask_mail import Message as FlaskMessage
-from core import app, db, mail, ASCENDING, DESCENDING
-from profanity import filter_profanity
+from thought.core import app, db, mail, ASCENDING, DESCENDING
+from thought.profanity import filter_profanity
 from flask import request, jsonify
 from hashlib import md5
 from functools import wraps
 import hmac
 import threading
 import urllib.request
-def rate_limit(limit=500, period=60):
-    def decorator(f):
-        @wraps(f)
-        def wrapped(*args, **kwargs):
-            if current_user.is_authenticated:
-                key = f"rate_limit:{current_user._id}:{f.__name__}"
-                now = time.time()
-                try:
-                    db.ratelimits.delete_many({"key": key, "timestamp": {"$lt": now - period}})
-                    calls = len(list(db.ratelimits.find({"key": key})))
-                    if calls >= limit:
-                        flash("You are doing that too much. Please wait a moment.", "warning")
-                        return redirect(request.referrer or url_for('home'))
-                    db.ratelimits.insert_one({"key": key, "timestamp": now})
-                except Exception as e:
-                    pass # Silently fail rate limiting if DB is down
-            return f(*args, **kwargs)
-        return wrapped
-    return decorator
-
 @app.route('/image/posts/<user_id>/<image_name>')
 def image_post(user_id, image_name):
     user_folder = os.path.join(IMAGED, 'users',user_id,'posts')
@@ -292,9 +272,12 @@ def post_view(post_id):
 
     form = CommentForm()
 
-    if form.validate_on_submit():
+    if form.validate_on_submit() and not text_fits(current_user._id, form.content.data):
+        flash(TEXT_FULL, "warning")
+    elif form.validate_on_submit():
         content = filter_profanity(form.content.data)
         if len(content) in range(COMMENT_MIN,COMMENT_MAX+1):
+            text_written(current_user._id, content)
             comment = Comment.create(
                 post_id=post_id,
                 user_id=current_user._id,
@@ -353,10 +336,13 @@ def reply_to_comment(comment_id):
         return redirect(request.referrer)
 
     content = request.form.get("reply_content")
-    if content:
+    if content and not text_fits(current_user._id, content):
+        flash(TEXT_FULL, "warning")
+    elif content:
         original = content
         content = filter_profanity(content)
         if len(content) in range(COMMENT_MIN,COMMENT_MAX+1):
+            text_written(current_user._id, content)
             comment = Comment.create(
                 post_id=parent_comment.post_id,
                 user_id=current_user._id,
@@ -387,6 +373,7 @@ def delete_comment(comment_id):
     comment = Comment.get_by_id(comment_id)
     if comment and (comment.user_id == current_user._id or has_perm(current_user, 'remove_content')):
         db.commentdb.delete_one({"_id": comment_id})
+        text_freed(comment.user_id)
         flash("Comment deleted.", "success")
     else:
         flash("Unauthorized or comment not found.", "danger")
@@ -421,15 +408,17 @@ def gallery_media(user_id):
     return videos, images
 
 
-def can_see_gallery(owner_id):
+def can_see_gallery(owner_id, viewer_id=None):
     # Same rules as the profile: blocked either way hides it, private accounts need a follow
-    if owner_id == current_user._id:
+    viewer_id = viewer_id or current_user._id
+    if owner_id == viewer_id:
         return True
     owner = db.userdb.find_one({"_id": owner_id})
-    if not owner or current_user._id in owner.get('blocked_users', []) \
-            or owner_id in current_user.json().get('blocked_users', []):
+    viewer = db.userdb.find_one({"_id": viewer_id}) if viewer_id != current_user._id else current_user.json()
+    if not owner or not viewer or viewer_id in owner.get('blocked_users', []) \
+            or owner_id in viewer.get('blocked_users', []):
         return False
-    return not owner.get('is_private') or current_user._id in owner.get('followers', [])
+    return not owner.get('is_private') or viewer_id in owner.get('followers', [])
 
 
 def allowed_file(filename):
@@ -450,7 +439,7 @@ def upload_content():
         user_folder = gallery_dir(current_user._id)
         os.makedirs(user_folder, exist_ok=True)
         saved_files = []
-        if uploads.gallery_used(current_user._id) >= uploads.GALLERY_QUOTA_BYTES:
+        if uploads.filestore.storage_used(current_user._id) >= uploads.STORAGE_QUOTA_BYTES:
             flash("Your gallery storage is full. Delete something to make room.", "danger")
             return redirect(request.url)
         for file in files:
@@ -474,7 +463,7 @@ def upload_content():
 
     return render_template("forms/upload_content.html", albums=user_albums(current_user._id),
                            selected_album=request.args.get("album"),
-                           used=uploads.gallery_used(current_user._id), quota=uploads.GALLERY_QUOTA_BYTES,
+                           used=uploads.filestore.storage_used(current_user._id), quota=uploads.STORAGE_QUOTA_BYTES,
                            max_file=uploads.GALLERY_MAX_BYTES)
 
 
@@ -658,9 +647,54 @@ def login():
 
 
 
+def post_text_problem(title, content, replacing=0):
+    """Why this post can't be published as written (profanity, or out of text space), or None."""
+    _, _, found = screen(f"{title}\n{content}")
+    if found:
+        words = ", ".join(sorted({w.lower() for w in found}))
+        return f"Your post has words that aren't allowed here ({words}). Change them and try again."
+    if not text_fits(current_user._id, title, content, replacing=replacing):
+        return TEXT_FULL
+    return None
+
+
+def _post_image_dir(user_id):
+    return os.path.join(IMAGED, 'users', user_id, "posts")
+
+
+def save_post_images(uploads_list):
+    """Save a post's images. Returns (urls, error); nothing is saved if it would go over storage."""
+    picked = [f for f in uploads_list if f and f.filename]
+    for f in picked:
+        if not allowed_file(f.filename):
+            return [], f"{f.filename}: only photos and videos can go in a post."
+    incoming = 0
+    for f in picked:
+        f.stream.seek(0, os.SEEK_END)
+        incoming += f.stream.tell()
+        f.stream.seek(0)
+    if incoming and uploads.filestore.storage_used(current_user._id) + incoming > uploads.STORAGE_QUOTA_BYTES:
+        return [], "Not enough space left in your storage for these images. Delete some files or media first."
+    folder = _post_image_dir(current_user._id)
+    os.makedirs(folder, exist_ok=True)
+    urls = []
+    for f in picked:
+        name = f"{uuid.uuid4().hex}_{secure_filename(f.filename)}"
+        f.save(os.path.join(folder, name))
+        urls.append(f"/image/posts/{current_user._id}/{name}")
+    return urls, None
+
+
+def delete_post_images(user_id, urls):
+    for url in urls or []:
+        name = secure_filename(url.rsplit("/", 1)[-1])
+        path = os.path.join(_post_image_dir(user_id), name)
+        if name and os.path.isfile(path):
+            os.remove(path)
+
+
 @app.route("/upload/post", methods=['GET', 'POST'])
 @login_required
-@rate_limit(limit=50, period=300) # Limit post creation
 def createnewpost():
     form = PostForm()
     # Populate communities
@@ -679,18 +713,14 @@ def createnewpost():
         user_id = current_user._id
         timestamp = dt.now().strftime('%H:%M:%S %Y-%m-%d')
 
-        image_urls = []
-        if "images" or "Images" in request.files:
-            files = request.files.getlist("images")
-            for file in files:
-                if file and allowed_file(file.filename):
-                    filename = secure_filename(file.filename)
-                    unique_filename = f"{uuid.uuid4().hex}_{filename}"
-                    user_folder = os.path.join(IMAGED, 'users', current_user._id, "posts")
-                    os.makedirs(user_folder, exist_ok=True)
-                    save_path = os.path.join(user_folder, unique_filename)
-                    file.save(save_path)
-                    image_urls.append(f"/image/posts/{current_user._id}/{unique_filename}")
+        problem = post_text_problem(title, content)
+        if problem:
+            flash(problem, "warning")
+            return render_template('forms/edit_post.html', form=form, p=p)
+        image_urls, problem = save_post_images(request.files.getlist("images"))
+        if problem:
+            flash(problem, "warning")
+            return render_template('forms/edit_post.html', form=form, p=p)
         original = f"{title}\n{content}"
         content = filter_profanity(content)
         title = filter_profanity(title)
@@ -735,6 +765,7 @@ def createnewpost():
                     flash("Failed to save post. Please try again.", "danger")
                     return render_template('forms/edit_post.html', form=form, p=p)
                 new_post = Post(**res)
+                text_written(current_user._id, title, content)
                 auto_flag('post', new_post._id, current_user._id, original, url_for('post_view', post_id=new_post._id))
             except Exception as e:
                 flash(f"Database error: {e}", "danger")
@@ -766,12 +797,18 @@ def render_post_image(userid, imageuid):
 
 
 
-@app.route("/deletepost", methods=['GET', 'POST'])
+@app.route("/deletepost", methods=['POST'])
 @login_required
 def deletepost():
-    x = request.args
-    post_id = x.get("post_id")
-    db.postdb.delete_one({"_id": post_id, "user_id": current_user._id})
+    post_id = request.form.get("post_id") or request.args.get("post_id")
+    post = db.postdb.find_one({"_id": post_id, "user_id": current_user._id})
+    if post:
+        db.postdb.delete_one({"_id": post_id})
+        delete_post_images(current_user._id, post.get("images"))
+        for old in post.get("edit_history") or []:
+            delete_post_images(current_user._id, [u for u in old.get("images") or [] if u not in (post.get("images") or [])])
+        text_freed(current_user._id)
+        flash("Post deleted.", "success")
     return redirect('/me')
 
 
@@ -988,23 +1025,42 @@ def settings():
                     ext = file.filename.rsplit('.', 1)[1].lower()
                     user_dir = os.path.join(IMAGED, 'users', current_user._id)
                     os.makedirs(user_dir, exist_ok=True)
-
-                    # Remove old avatars
-                    for old_ext in ['jpg', 'jpeg', 'png', 'gif']:
-                        old_path = os.path.join(user_dir, f"pfp.{old_ext}")
-                        if os.path.exists(old_path):
-                            os.remove(old_path)
-
-                    save_path = os.path.join(user_dir, f"pfp.{ext}")
-                    file.save(save_path)
-                    flash("Profile picture updated.", "success")
+                    if ext in VIDEO_EXTENSIONS:
+                        # Videos become a looping animated WebP, so every <img> avatar just works
+                        tmp = os.path.join(user_dir, f"pfp-upload-{uuid.uuid4().hex[:8]}.{ext}")
+                        size = 0
+                        with open(tmp, "wb") as out:
+                            while chunk := file.stream.read(1024 * 1024):
+                                size += len(chunk)
+                                if size > AVATAR_VIDEO_MAX_BYTES:
+                                    break
+                                out.write(chunk)
+                        try:
+                            if size > AVATAR_VIDEO_MAX_BYTES:
+                                flash(f"Avatar videos can be up to {AVATAR_VIDEO_MAX_BYTES // (1024 * 1024)} MB.", "warning")
+                            elif video_to_avatar(tmp, os.path.join(user_dir, "pfp-new.webp")):
+                                _remove_avatars(user_dir)
+                                os.replace(os.path.join(user_dir, "pfp-new.webp"), os.path.join(user_dir, "pfp.webp"))
+                                flash("Profile video updated.", "success")
+                            else:
+                                flash("Couldn't read that video. Try an MP4.", "danger")
+                        finally:
+                            for leftover in (tmp, os.path.join(user_dir, "pfp-new.webp")):
+                                if os.path.exists(leftover):
+                                    os.remove(leftover)
+                    else:
+                        _remove_avatars(user_dir)
+                        file.save(os.path.join(user_dir, f"pfp.{ext}"))
+                        flash("Profile picture updated.", "success")
             else:
                 flash("No profile picture uploaded", "info")
 
             flash('Your changes have been saved', 'success')
             return redirect('/me')
 
-    return render_template('forms/settings.html', title='Settings', form=form)
+    return render_template('forms/settings.html', title='Settings', form=form,
+                           storage_used=uploads.filestore.storage_used(current_user._id),
+                           storage_quota=uploads.STORAGE_QUOTA_BYTES)
 
 
 
@@ -1086,6 +1142,7 @@ def deletemsg():
     msg_id = x.get("msg_id")
     is_ajax = x.get("ajax")
     db.messagesdb.delete_one({"_id": msg_id, "sender":current_user._id})
+    text_freed(current_user._id)
 
     if is_ajax:
         return jsonify({"success": True})
@@ -1140,6 +1197,8 @@ def send_message_v2():
 
     if not recipient or not content:
         return jsonify({"success": False, "error": "Missing data"}), 400
+    if not text_fits(current_user._id, content):
+        return jsonify({"success": False, "error": TEXT_FULL}), 413
 
     # Check blocking
     recipient_user = User.get_by_id(recipient)
@@ -1148,6 +1207,7 @@ def send_message_v2():
             return jsonify({"success": False, "error": "Message blocked."}), 403
 
     msg = Messages.send_message(sender=current_user._id, receiver=recipient, message=content)
+    text_written(current_user._id, content)
     auto_flag('message', msg.get('_id'), current_user._id, data.get("message"))
     db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.utcnow()}})
     return jsonify({"success": True, "message": msg})
@@ -1212,6 +1272,52 @@ def react_to_message():
 
     return jsonify({"success": True, "reactions": reactions})
 
+AVATAR_EXTENSIONS = ("webp", "jpg", "jpeg", "png", "gif")
+AVATAR_VIDEO_MAX_BYTES = 100 * 1024 * 1024
+AVATAR_VIDEO_SECONDS = 6
+_IMAGE_MAGIC = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"))
+
+
+def _remove_avatars(user_dir):
+    for old_ext in AVATAR_EXTENSIONS + VIDEO_EXTENSIONS:
+        old_path = os.path.join(user_dir, f"pfp.{old_ext}")
+        if os.path.exists(old_path):
+            os.remove(old_path)
+
+
+def video_to_avatar(src, dst):
+    """Turn a video into a square, silent, looping animated WebP. Returns True on success."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    vf = "fps=15,scale=256:256:force_original_aspect_ratio=increase,crop=256:256"
+    try:
+        result = subprocess.run([ffmpeg, "-v", "error", "-y", "-t", str(AVATAR_VIDEO_SECONDS), "-i", src,
+                                 "-vf", vf, "-an", "-loop", "0", "-c:v", "libwebp", "-quality", "70",
+                                 "-compression_level", "4", "-f", "webp", dst],
+                                capture_output=True, timeout=120)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return result.returncode == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 0
+
+
+def _repair_old_avatar(static_dir):
+    """Older versions saved avatars as pfp.mp4, which <img> can't show: fix them up once."""
+    path = os.path.join(static_dir, "pfp.mp4")
+    if not os.path.isfile(path):
+        return
+    with open(path, "rb") as f:
+        head = f.read(8)
+    for magic, ext in _IMAGE_MAGIC:  # really a picture (the default identicon) with the wrong name
+        if head.startswith(magic):
+            os.replace(path, os.path.join(static_dir, f"pfp.{ext}"))
+            return
+    if video_to_avatar(path, os.path.join(static_dir, "pfp.webp")):
+        os.remove(path)
+    elif shutil.which("ffmpeg"):
+        os.replace(path, os.path.join(static_dir, "pfp-unreadable.mp4"))  # don't retry on every request
+
+
 @app.route('/avatar/<identifier>')
 def avatar(identifier):
     # identifier could be ID or username
@@ -1225,28 +1331,26 @@ def avatar(identifier):
         return send_from_directory('static', 'noavatar.jpeg')
 
     static_dir = os.path.join(IMAGED,'users',user._id)
-    k = 0
-    for ext in ['jpg', 'jpeg', 'png', 'gif']:
-        path = os.path.join(static_dir, f"pfp.{ext}")
-        if os.path.isfile(path):
-            return send_from_directory(static_dir, f"pfp.{ext}")
-            k = 1
-        else:
-            k = 0
-    if k == 0:
-        email = User.get_email(user.get_id())
-        if email:
-            digest = md5(email.lower().encode('utf-8')).hexdigest()
-            url = f'https://www.gravatar.com/avatar/{digest}?d=identicon&s=128'
-            os.makedirs(static_dir, exist_ok=True)
-            try:
-                with urllib.request.urlopen(url) as response:
-                    image_data = response.read()
-                    with open(path, "wb") as avatar_file:
-                        avatar_file.write(image_data)
-                    return send_from_directory(static_dir, f"pfp.{ext}")
-            except: pass
-            finally: pass
+    _repair_old_avatar(static_dir)
+    for ext in AVATAR_EXTENSIONS:
+        if os.path.isfile(os.path.join(static_dir, f"pfp.{ext}")):
+            resp = send_from_directory(static_dir, f"pfp.{ext}")
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            return resp
+    email = User.get_email(user.get_id())
+    if email:
+        # No picture yet: use a Gravatar identicon (it's a PNG)
+        digest = md5(email.lower().encode('utf-8')).hexdigest()
+        url = f'https://www.gravatar.com/avatar/{digest}?d=identicon&s=128'
+        os.makedirs(static_dir, exist_ok=True)
+        try:
+            with urllib.request.urlopen(url, timeout=5) as response:
+                image_data = response.read()
+            with open(os.path.join(static_dir, "pfp.png"), "wb") as avatar_file:
+                avatar_file.write(image_data)
+            return send_from_directory(static_dir, "pfp.png")
+        except Exception:
+            pass
     return send_from_directory('static', 'noavatar.jpeg')
 
 
@@ -2013,66 +2117,69 @@ def edit_post(post_id):
         return redirect(url_for('home'))
 
     form = PostForm()
+    p = 1
 
-    # Populate communities
     # Only communities where this user is allowed to post
     group_choices = [('account', 'My Account')]
     for g in groups_user_can_post_in(current_user._id):
         group_choices.append((g['_id'], f"Community: {g['name']}"))
     form.post_to.choices = group_choices
+    images = post_data.get("images") or []
 
     if request.method == 'GET':
-        p = 1
         form.title.data = post.title
         form.content.data = post.content
         form.visibility.data = post.visibility
         form.is_draft.data = post.is_draft
-        form.post_to.data = post_data.get('group_id', 'account')
+        form.post_to.data = post_data.get('group_id') or 'account'
 
     if form.validate_on_submit():
-        content = filter_profanity(form.content.data)
-        if len(content) in range(POST_MIN,POST_MAX+1):
-            auto_flag('post', post_id, current_user._id, f"{form.title.data}\n{form.content.data}", url_for('post_view', post_id=post_id))
-            # Save current state to edit history before updating
-            db.postdb.update_one(
-                {"_id": post_id},
-                {
-                    "$set": {
-                        "title": filter_profanity(form.title.data),
-                        "content": content,
-                        "visibility": form.visibility.data,
-                        "is_draft": form.is_draft.data,
-                        "group_id": form.post_to.data if form.post_to.data != 'account' else None
-                    },
-                    "$addToSet": {"edit_history": {
-                        "title": post.title,
-                        "content": post.content,
-                        "timestamp": dt.now()
-                    }}
-                }
-            )
-            flash("Post updated successfully!", "success")
-            return redirect(url_for('post_view', post_id=post_id))
+        title, content = form.title.data, form.content.data
+        problem = post_text_problem(title, content, replacing=len(f"{post.title or ''}{post.content or ''}".encode()))
+        if not problem and not (POST_MIN <= len(content) <= POST_MAX):
+            problem = f"Posts need between {POST_MIN} and {POST_MAX} characters."
+        if not problem:
+            remove = set(request.form.getlist("remove_images")) & set(images)
+            added, problem = save_post_images(request.files.getlist("images"))
+        if problem:
+            flash(problem, "warning")
+            return render_template("forms/edit_post.html", form=form, p=p, post=post_data, images=images)
+        new_images = [u for u in images if u not in remove] + added
+        changed = (title, content, new_images) != (post.title, post.content, images)
+        update = {"$set": {"title": title, "content": content, "images": new_images,
+                           "visibility": form.visibility.data, "is_draft": form.is_draft.data,
+                           "group_id": form.post_to.data if form.post_to.data != 'account' else None,
+                           **({"edited_at": dt.now()} if changed else {})}}
+        if changed:
+            # Keep the earlier version so readers can see how the post changed
+            update["$addToSet"] = {"edit_history": {"title": post.title, "content": post.content,
+                                                    "images": images, "timestamp": dt.now()}}
+        db.postdb.update_one({"_id": post_id}, update)
+        delete_post_images(current_user._id, remove)  # frees storage; history keeps the text
+        text_written(current_user._id, title, content, replacing=len(f"{post.title or ''}{post.content or ''}".encode()))
+        auto_flag('post', post_id, current_user._id, f"{title}\n{content}", url_for('post_view', post_id=post_id))
+        flash("Post updated.", "success")
+        return redirect(url_for('post_view', post_id=post_id))
     elif request.method == 'POST':
-        print(form.errors)
-        flash(f"Form validation errors: {form.errors}", "danger")
-    return render_template("forms/edit_post.html", form=form, p=p)
+        flash(f"Please fix: {form.errors}", "danger")
+    return render_template("forms/edit_post.html", form=form, p=p, post=post_data, images=images)
 
 # Optional study/quiz section (QUIZ_ENABLED=0 turns it off)
-import quiz
-
+from thought import quiz
 # File sharing (/files and /f/<token>)
-import files
-
+from thought import files
 # Moderation team account and site privileges
-from moderation import has_perm, is_team, is_reserved_username, TEAM_ID, auto_flag, name_is_clean
+from thought.moderation import has_perm, is_team, is_reserved_username, TEAM_ID, auto_flag, name_is_clean
 
 # Communities: public / invite-only groups with chat, files and permissions
-from communities import can_view_group_id, groups_user_can_post_in
+from thought.communities import can_view_group_id, groups_user_can_post_in
 
 # Stories (24 hours) and gallery albums
-from gallery import (media_with_albums, user_albums, album_from_form, add_to_album,
+from thought.gallery import (media_with_albums, user_albums, album_from_form, add_to_album,
                      stories_bar, has_active_story)
 
 # Chunked, resumable uploads for the gallery and Files page
-import uploads
+from thought import uploads
+# Site-wide rate limits and the per-person text allowance
+from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
+from thought.profanity import screen

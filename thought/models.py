@@ -1,9 +1,9 @@
-from core import *
+from thought.core import *
 from werkzeug.security import check_password_hash
 import markdown
 from itsdangerous import URLSafeTimedSerializer as Serializer
 from flask_mail import Message as FlaskMessage
-from core import app, mail
+from thought.core import app, mail
 import uuid
 import re
 import html
@@ -332,7 +332,7 @@ class Notification:
     def mark_all_read(cls, user_id):
         db.notificationsdb.update_many({"user_id": user_id, "read": False}, {"$set": {"read": True}})
 class Messages:
-    def __init__(self, sender=None, receiver=None, timestamp=None, message=None, _id=None, reactions=None, media=None, read=False, **kwargs):
+    def __init__(self, sender=None, receiver=None, timestamp=None, message=None, _id=None, reactions=None, media=None, read=False, story=None, **kwargs):
         self.sender = sender or kwargs.get('sender')
         self.receiver = receiver or kwargs.get('receiver')
         self.timestamp = timestamp or kwargs.get('timestamp')
@@ -342,6 +342,7 @@ class Messages:
         self.reactions = reactions if reactions is not None else {}
         self.media = media
         self.read = read
+        self.story = story  # {"kind": "reply"|"share", "story_id", "owner"} for story replies and shares
 
     def json(self):
         if isinstance(self.timestamp, str):
@@ -356,7 +357,8 @@ class Messages:
             "_id": self._id,
             "reactions": self.reactions,
             "media": self.media,
-            "read": self.read
+            "read": self.read,
+            "story": self.story
         }
 
     @classmethod
@@ -373,9 +375,9 @@ class Messages:
         return [cls(**chat) for chat in chats]
 
     @classmethod
-    def send_message(cls, sender, receiver, message, media=None):
+    def send_message(cls, sender, receiver, message, media=None, story=None):
         timestamp = bruh.now()
-        new_message = cls(sender=sender, receiver=receiver, timestamp=timestamp, message=message, media=media)
+        new_message = cls(sender=sender, receiver=receiver, timestamp=timestamp, message=message, media=media, story=story)
         new_message.save_to_db()
         return new_message.json()
 
@@ -434,7 +436,8 @@ class Messages:
             "_id": self._id,
             "reactions": self.reactions,
             "media": self.media,
-            "read": self.read
+            "read": self.read,
+            "story": self.story
         })
 
     @classmethod

@@ -1,7 +1,7 @@
 export PORT="8080"
 export IMAGES_PATH="IMAGES/" # add your own
 export REPOS_PATH="repos/" # add your own
-python3 database_server.py &
+python3 -m thought.database_server &
 
 # Wait for DB to be ready
 echo "Waiting for database server to start..."

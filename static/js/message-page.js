@@ -20,7 +20,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const bubble = document.createElement("div");
         bubble.classList.add("message-bubble", isSent ? "msg-sent" : "msg-received");
-        bubble.innerText = msg.message;
+        if (msg.story) {
+            // Story reply or share: a small card linking to the story (it stops working after 24 hours)
+            const card = document.createElement("a");
+            card.className = "story-ref d-flex align-items-center gap-1 small mb-1";
+            card.href = `/stories/${encodeURIComponent(msg.story.owner)}#s-${msg.story.story_id}`;
+            const icon = document.createElement("span");
+            icon.className = "material-symbols-outlined fs-6";
+            icon.innerText = msg.story.kind === "share" ? "send" : "reply";
+            const label = document.createElement("span");
+            label.innerText = msg.story.kind === "share"
+                ? `${msg.story.owner}'s story`
+                : (isSent ? `Replied to ${msg.story.owner}'s story` : "Replied to your story");
+            card.append(icon, label);
+            bubble.appendChild(card);
+            if (msg.story.kind !== "share") {
+                const text = document.createElement("div");
+                text.innerText = msg.message;
+                bubble.appendChild(text);
+            }
+        } else {
+            bubble.innerText = msg.message;
+        }
 
         const actions = document.createElement("div");
         actions.classList.add("message-actions");

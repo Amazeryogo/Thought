@@ -18,16 +18,19 @@ from flask import render_template, request, redirect, url_for, flash, abort, jso
 from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
 
-from core import app, db, IMAGED, ASCENDING, DESCENDING
-from models import User, get_username
-from moderation import auto_flag, name_is_clean
-from profanity import filter_profanity
-from routes import (gallery_dir, gallery_media, can_see_gallery, allowed_file,
+from thought.core import app, db, IMAGED, ASCENDING, DESCENDING
+from thought.models import User, Messages, get_username
+from thought.moderation import auto_flag, name_is_clean
+from thought.limits import text_fits, text_written, TEXT_FULL
+from thought.profanity import filter_profanity
+from thought.routes import (gallery_dir, gallery_media, can_see_gallery, allowed_file,
                     IMAGE_EXTENSIONS, VIDEO_EXTENSIONS)
 
 STORY_SECONDS = 24 * 3600
 STORY_MAX_BYTES = int(os.environ.get("STORY_MAX_MB", "1024")) * 1024 * 1024
 STORY_MAX_ACTIVE = 50  # live stories per person
+STORY_OPTIONS = ("allow_likes", "allow_replies", "allow_shares")
+REPLY_MAX = 500
 CAPTION_MAX = 200
 
 
@@ -267,14 +270,36 @@ def inject_story_helpers():
     return dict(has_active_story=has_active_story)
 
 
-def publish_story(sid, ext, caption):
+def story_defaults(user_id):
+    """Which of likes / replies / shares a person allows, as last chosen (all on to start)."""
+    user = db.userdb.find_one({"_id": user_id}) or {}
+    prefs = user.get("story_prefs") or {}
+    return {k: bool(prefs.get(k, True)) for k in STORY_OPTIONS}
+
+
+def _options_from(data, fallback):
+    """Read the three switches from a form or JSON body; save them as this person's new defaults."""
+    opts = {}
+    for k in STORY_OPTIONS:
+        v = data.get(k, fallback[k])
+        opts[k] = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "on", "yes")
+    db.userdb.update_one({"_id": current_user._id}, {"$set": {"story_prefs": opts}})
+    return opts
+
+
+def story_allows(s, option):
+    return s.get(option, True)  # stories from before these options allow everything
+
+
+def publish_story(sid, ext, caption, options=None):
     """Record a story whose file is already at _story_dir(me)/<sid>.<ext>."""
     caption = caption.strip()[:CAPTION_MAX]
     now = time.time()
+    opts = options or story_defaults(current_user._id)
     db.storiesdb.insert_one({"_id": sid, "user_id": current_user._id, "file": f"{sid}.{ext}",
                              "kind": "video" if ext in VIDEO_EXTENSIONS else "image",
                              "caption": filter_profanity(caption), "created": now,
-                             "expires": now + STORY_SECONDS, "viewers": []})
+                             "expires": now + STORY_SECONDS, "viewers": [], "likes": [], **opts})
     if caption:
         auto_flag("story", sid, current_user._id, caption, url_for("story_view", username=current_user.username))
     flash("Your story is up for the next 24 hours.", "success")
@@ -305,9 +330,11 @@ def story_new():
             os.remove(path)
             flash(f"Stories can be up to {STORY_MAX_BYTES // (1024 * 1024)} MB.", "warning")
             return redirect(url_for("story_new"))
-        publish_story(sid, ext, caption)
+        form = {k: request.form.get(k, "off") for k in STORY_OPTIONS}
+        publish_story(sid, ext, caption, _options_from(form, story_defaults(current_user._id)))
         return redirect(url_for("story_view", username=current_user.username))
-    return render_template("stories/new.html", albums=user_albums(current_user._id), max_file=STORY_MAX_BYTES)
+    return render_template("stories/new.html", albums=user_albums(current_user._id), max_file=STORY_MAX_BYTES,
+                           prefs=story_defaults(current_user._id))
 
 
 @app.route("/stories/<username>")
@@ -323,9 +350,13 @@ def story_view(username):
         return redirect(url_for("user", username=user.username))
     is_me = user._id == current_user._id
     now = time.time()
+    me = current_user._id
     for s in stories:
         s["age"] = _ago(now - s["created"])
         s["left"] = _ago(s["expires"] - now)
+        s["liked"] = me in s.get("likes", [])
+        for k in STORY_OPTIONS:
+            s[k] = story_allows(s, k)
         if is_me:
             s["viewer_names"] = [get_username(v) for v in s.get("viewers", [])]
     start = 0
@@ -335,7 +366,16 @@ def story_view(username):
     following = [b for b in stories_bar()[1:] if not b["seen"] and b["user_id"] != user._id]
     return render_template("stories/view.html", owner=user, stories=stories, is_me=is_me, start=start,
                            next_user=following[0]["username"] if following else None,
+                           share_to=[] if is_me else _share_suggestions(),
                            albums=user_albums(current_user._id) if is_me else [])
+
+
+def _share_suggestions():
+    """People to suggest when sharing a story: whoever I follow and whoever follows me."""
+    me = current_user.json()
+    ids = list(dict.fromkeys(me.get("following", []) + me.get("followers", [])))[:100]
+    names = [u["username"] for u in (db.userdb.find_one({"_id": i}) for i in ids) if u]
+    return sorted(names, key=str.lower)
 
 
 def _ago(seconds):
@@ -360,9 +400,108 @@ def story_media(story_id):
 @login_required
 def story_seen(story_id):
     s = db.storiesdb.find_one({"_id": story_id})
-    if s and s["user_id"] != current_user._id and can_see_gallery(s["user_id"]):
-        db.storiesdb.update_one({"_id": story_id}, {"$addToSet": {"viewers": current_user._id}})
+    me = current_user._id
+    if s and s["user_id"] != me and can_see_gallery(s["user_id"]) and me not in s.get("viewers", []):
+        db.storiesdb.update_one({"_id": story_id}, {"$addToSet": {"viewers": me},
+                                                    "$set": {f"seen_at.{me}": time.time()}})
     return jsonify({"success": True})
+
+
+@app.route("/stories/<story_id>/viewers")
+@login_required
+def story_viewers(story_id):
+    """Who has seen one of my stories, most recent first."""
+    s = db.storiesdb.find_one({"_id": story_id, "user_id": current_user._id})
+    if not s:
+        abort(404)
+    now, seen_at = time.time(), s.get("seen_at", {})
+    ids = s.get("viewers", [])
+    # Newest first; views recorded before times were kept fall back to viewing order
+    order = sorted(range(len(ids)), key=lambda k: (seen_at.get(ids[k], 0), k), reverse=True)
+    viewers = []
+    for k in order:
+        uid = ids[k]
+        user = db.userdb.find_one({"_id": uid})
+        if not user:
+            continue  # deleted account
+        at = seen_at.get(uid)
+        viewers.append({"username": user["username"], "avatar": User.avatar(uid),
+                        "ago": f"{_ago(now - at)} ago" if at else "", "liked": uid in s.get("likes", [])})
+    return jsonify(viewers=viewers, count=len(viewers), likes=len(s.get("likes", [])))
+
+
+def _live_story_for_viewer(story_id):
+    """A live story someone else posted that the current user may see."""
+    s = db.storiesdb.find_one({"_id": story_id})
+    if not s or s["expires"] < time.time() or s["user_id"] == current_user._id or not can_see_gallery(s["user_id"]):
+        abort(404)
+    return s
+
+
+def _err(message, status=400):
+    return jsonify(ok=False, error=message), status
+
+
+@app.route("/stories/<story_id>/like", methods=["POST"])
+@login_required
+def story_like(story_id):
+    s = _live_story_for_viewer(story_id)
+    if not story_allows(s, "allow_likes"):
+        return _err("Likes are turned off for this story.", 403)
+    me = current_user._id
+    liked = me not in s.get("likes", [])
+    db.storiesdb.update_one({"_id": story_id}, {("$addToSet" if liked else "$pull"): {"likes": me}})
+    return jsonify(ok=True, liked=liked)
+
+
+@app.route("/stories/<story_id>/reply", methods=["POST"])
+@login_required
+def story_reply(story_id):
+    s = _live_story_for_viewer(story_id)
+    if not story_allows(s, "allow_replies"):
+        return _err("Replies are turned off for this story.", 403)
+    raw = str((request.get_json(silent=True) or {}).get("text") or "").strip()[:REPLY_MAX]
+    if not raw:
+        return _err("Write a reply first.")
+    if not text_fits(current_user._id, raw):
+        return _err(TEXT_FULL, 413)
+    owner = get_username(s["user_id"])
+    msg = Messages.send_message(sender=current_user._id, receiver=s["user_id"], message=filter_profanity(raw),
+                                story={"kind": "reply", "story_id": story_id, "owner": owner})
+    text_written(current_user._id, raw)
+    auto_flag("message", msg["_id"], current_user._id, raw)
+    return jsonify(ok=True)
+
+
+@app.route("/stories/<story_id>/share", methods=["POST"])
+@login_required
+def story_share(story_id):
+    s = _live_story_for_viewer(story_id)
+    if not story_allows(s, "allow_shares"):
+        return _err("Sharing is turned off for this story.", 403)
+    to = User.get_by_username(str((request.get_json(silent=True) or {}).get("to") or "").strip().lstrip("@"))
+    if not to or to._id == current_user._id:
+        return _err("Pick someone to send it to.")
+    if current_user._id in (to.blocked_users or []) or to._id in current_user.json().get("blocked_users", []):
+        return _err("You can't message this person.", 403)
+    if not can_see_gallery(s["user_id"], to._id):
+        return _err(f"{to.username} can't see {get_username(s['user_id'])}'s stories.", 403)
+    owner = get_username(s["user_id"])
+    Messages.send_message(sender=current_user._id, receiver=to._id, message=f"Shared {owner}'s story",
+                          story={"kind": "share", "story_id": story_id, "owner": owner})
+    return jsonify(ok=True, to=to.username)
+
+
+@app.route("/stories/<story_id>/settings", methods=["POST"])
+@login_required
+def story_settings(story_id):
+    s = db.storiesdb.find_one({"_id": story_id, "user_id": current_user._id})
+    if not s:
+        abort(404)
+    current = {k: story_allows(s, k) for k in STORY_OPTIONS}
+    opts = _options_from(request.get_json(silent=True) or {}, current)
+    db.storiesdb.update_one({"_id": story_id}, {"$set": opts})
+    return jsonify(ok=True, **opts)
 
 
 @app.route("/stories/<story_id>/delete", methods=["POST"])

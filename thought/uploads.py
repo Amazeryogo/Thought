@@ -25,17 +25,17 @@ from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
 from werkzeug.exceptions import NotFound
 
-from core import app, db, IMAGED
-from profanity import filter_profanity
-import files as filestore
-from routes import gallery_dir, allowed_file
-from gallery import add_to_album, publish_story, STORY_MAX_BYTES, STORY_MAX_ACTIVE, active_stories, _story_dir as story_dir
-from communities import load_group, can as group_can, _files_dir, GROUP_FILES_QUOTA
-from moderation import name_is_clean
+from thought.core import app, db, IMAGED
+from thought.profanity import filter_profanity
+from thought import files as filestore
+from thought.routes import gallery_dir, allowed_file
+from thought.gallery import add_to_album, publish_story, story_defaults, _options_from as story_options, STORY_MAX_BYTES, STORY_MAX_ACTIVE, active_stories, _story_dir as story_dir
+from thought.communities import load_group, can as group_can, _files_dir, GROUP_FILES_QUOTA
+from thought.moderation import name_is_clean
 
 CHUNK_BYTES = 32 * 1024 * 1024
-GALLERY_MAX_BYTES = int(os.environ.get("GALLERY_MAX_MB", "4096")) * 1024 * 1024  # one photo or video
-GALLERY_QUOTA_BYTES = int(os.environ.get("GALLERY_QUOTA_MB", "20480")) * 1024 * 1024  # all of a user's gallery
+GALLERY_MAX_BYTES = int(os.environ.get("GALLERY_MAX_MB", "2048")) * 1024 * 1024  # one photo or video
+STORAGE_QUOTA_BYTES = filestore.QUOTA_BYTES  # gallery and Files page share one allowance
 DISK_RESERVE_BYTES = int(os.environ.get("DISK_RESERVE_MB", "1024")) * 1024 * 1024  # always leave this much free
 STALE_SECONDS = 24 * 3600
 TARGETS = ("gallery", "files", "story", "group")
@@ -80,10 +80,6 @@ def gallery_used(user_id):
         return sum(e.stat().st_size for e in os.scandir(gallery_dir(user_id)) if e.is_file())
     except FileNotFoundError:
         return 0
-
-
-def files_used(user_id):
-    return sum(r.get("size", 0) for r in db.filesdb.find({"user_id": user_id}))
 
 
 def group_files_used(group_id):
@@ -137,8 +133,8 @@ def upload_start():
         if not allowed_file(name):
             return _err("Only videos (MP4, WebM, MOV) and photos (PNG, JPG, GIF, WebP) can go here.")
         if target == "gallery":
-            limit, quota = GALLERY_MAX_BYTES, GALLERY_QUOTA_BYTES
-            used = gallery_used(uid) + _pending_bytes(uid, target)
+            limit, quota = GALLERY_MAX_BYTES, STORAGE_QUOTA_BYTES
+            used = filestore.storage_used(uid) + _pending_bytes(uid, "gallery") + _pending_bytes(uid, "files")
         else:
             if len(active_stories(uid)) + len(list(db.uploads.find({"user_id": uid, "target": "story"}))) >= STORY_MAX_ACTIVE:
                 return _err(f"You can have up to {STORY_MAX_ACTIVE} stories at a time.", 429)
@@ -147,8 +143,8 @@ def upload_start():
         if ext not in filestore.TYPES:
             return _err(f".{ext or '?'} files can't be shared here.")
         if target == "files":
-            limit, quota = filestore.MAX_FILE_BYTES, filestore.QUOTA_BYTES
-            used = files_used(uid) + _pending_bytes(uid, target)
+            limit, quota = filestore.MAX_FILE_BYTES, STORAGE_QUOTA_BYTES
+            used = filestore.storage_used(uid) + _pending_bytes(uid, "gallery") + _pending_bytes(uid, "files")
         else:
             g = _group_for_upload(str(body.get("group_id") or ""))
             if not g:
@@ -275,7 +271,7 @@ def _finish_story(up, body):
     folder = story_dir(up["user_id"])
     os.makedirs(folder, exist_ok=True)
     shutil.move(_part(up), os.path.join(folder, f"{sid}.{ext}"))
-    publish_story(sid, ext, body.get("caption") or "")
+    publish_story(sid, ext, str(body.get("caption") or ""), story_options(body, story_defaults(up["user_id"])))
     return {"story_id": sid}
 
 

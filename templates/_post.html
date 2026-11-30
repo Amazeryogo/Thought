@@ -45,19 +45,20 @@
 
     <div class="d-flex justify-content-between align-items-center pt-3 border-top">
 
-      <small class="text-body-secondary">{{ post.timestamp }}</small>
+      <small class="text-body-secondary">{{ post.timestamp }}{% if post.edit_history %} · <a href="{{ url_for('post_view', post_id=post._id) }}#history" class="text-body-secondary">edited</a>{% endif %}</small>
 
       <div class="d-flex align-items-center gap-3 post-actions">
-        {% if user == current_user %}
-          <a href="{{ url_for('edit_post', post_id=post._id) }}" title="Edit Post">
+        {% if post.user_id == current_user._id %}
+          <a href="{{ url_for('edit_post', post_id=post._id) }}" title="Edit post">
             <span class="material-symbols-outlined">edit</span>
           </a>
-          <a href="{{ url_for('post_view', post_id=post._id) }}" title="View Comments">
+          <a href="{{ url_for('post_view', post_id=post._id) }}" title="View comments">
             <span class="material-symbols-outlined">add_comment</span>
           </a>
-          <a href="/deletepost?post_id={{post._id}}" onclick="return confirmDelete()" class="text-danger" title="Delete Post">
-            <span class="material-symbols-outlined">cancel</span>
-          </a>
+          <form action="{{ url_for('deletepost') }}" method="post" class="d-inline" onsubmit="return confirmDelete()">
+            <input type="hidden" name="post_id" value="{{ post._id }}">
+            <button type="submit" class="btn btn-link p-0 border-0 text-danger" title="Delete post"><span class="material-symbols-outlined">cancel</span></button>
+          </form>
         {% else %}
           {% if can('remove_content') %}
           <form action="{{ url_for('remove_content', kind='post', target_id=post._id) }}" method="post" class="d-inline" onsubmit="return confirm('Remove this post as a moderator?')">

@@ -26,10 +26,20 @@
 
       {% if is_me %}
       <div class="story-owner">
-        <details>
-          <summary class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-6">visibility</span>{{ s.viewers|length }} view{{ 's' if s.viewers|length != 1 }} · {{ s.left }} left</summary>
+        <details data-viewers="{{ url_for('story_viewers', story_id=s._id) }}">
+          <summary class="d-flex align-items-center gap-2">
+            <span class="d-inline-flex align-items-center gap-1"><span class="material-symbols-outlined fs-6">visibility</span><span class="n-views">{{ s.viewers|length }}</span></span>
+            {% if s.allow_likes or s.likes %}<span class="d-inline-flex align-items-center gap-1"><span class="material-symbols-outlined fs-6 filled">favorite</span><span class="n-likes">{{ (s.likes or [])|length }}</span></span>{% endif %}
+            <span class="opacity-75">· {{ s.left }} left</span>
+            <span class="material-symbols-outlined fs-6 ms-auto">expand_less</span>
+          </summary>
           <div class="pt-2">
-            {% if s.viewer_names %}<div class="small mb-3">Seen by {{ s.viewer_names|join(', ') }}</div>{% endif %}
+            <div class="story-viewers mb-3"></div>
+            <div class="story-switches d-flex flex-wrap gap-3 small mb-3" data-url="{{ url_for('story_settings', story_id=s._id) }}">
+              <label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" data-opt="allow_likes" {{ 'checked' if s.allow_likes }}> Likes</label>
+              <label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" data-opt="allow_replies" {{ 'checked' if s.allow_replies }}> Replies</label>
+              <label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" data-opt="allow_shares" {{ 'checked' if s.allow_shares }}> Sharing</label>
+            </div>
             <form method="POST" action="{{ url_for('story_save', story_id=s._id) }}" class="d-flex flex-wrap gap-2 mb-2">
               <select class="form-select form-select-sm" name="album_id" style="width: auto;" onchange="this.nextElementSibling.hidden = this.value !== '__new__'">
                 <option value="">Gallery only</option>
@@ -45,9 +55,44 @@
           </div>
         </details>
       </div>
+      {% elif s.allow_replies or s.allow_likes or s.allow_shares %}
+      <div class="story-actions">
+        {% if s.allow_replies %}
+        <form class="story-reply flex-grow-1" data-url="{{ url_for('story_reply', story_id=s._id) }}">
+          <input class="form-control" maxlength="500" placeholder="Reply to {{ owner.username }}…" aria-label="Reply to {{ owner.username }}">
+        </form>
+        {% else %}<div class="flex-grow-1"></div>{% endif %}
+        {% if s.allow_likes %}
+        <button type="button" class="story-act story-like {{ 'on' if s.liked }}" data-url="{{ url_for('story_like', story_id=s._id) }}" aria-pressed="{{ 'true' if s.liked else 'false' }}" title="Like">
+          <span class="material-symbols-outlined">favorite</span>
+        </button>
+        {% endif %}
+        {% if s.allow_shares %}
+        <button type="button" class="story-act story-share-btn" data-url="{{ url_for('story_share', story_id=s._id) }}" title="Share">
+          <span class="material-symbols-outlined">send</span>
+        </button>
+        {% endif %}
+      </div>
       {% endif %}
     </div>
     {% endfor %}
+
+    {% if not is_me %}
+    <div class="story-sheet" id="shareSheet" hidden>
+      <div class="d-flex align-items-center mb-2">
+        <strong>Send to</strong>
+        <button type="button" class="btn btn-sm text-white ms-auto p-0" id="shareClose" aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <form id="shareForm" class="d-flex gap-2 mb-2">
+        <input class="form-control" id="shareTo" list="shareList" placeholder="Username" autocomplete="off" required>
+        <datalist id="shareList">{% for n in share_to %}<option value="{{ n }}">{% endfor %}</datalist>
+        <button class="btn btn-light rounded-pill px-3">Send</button>
+      </form>
+      <button type="button" class="btn btn-sm btn-outline-light rounded-pill" id="shareCopy"><span class="material-symbols-outlined fs-6 me-1">link</span>Copy link</button>
+      <div class="small mt-2" id="shareStatus" role="status"></div>
+    </div>
+    {% endif %}
+    <div class="story-toast" id="storyToast" role="status" hidden></div>
 
     <button class="story-tap prev" id="prev" aria-label="Previous"></button>
     <button class="story-tap next" id="next" aria-label="Next"></button>
@@ -67,6 +112,24 @@
   .story-caption { position: absolute; left: 1rem; right: 1rem; bottom: 4.5rem; color: #fff; text-align: center; background: rgba(0,0,0,.45); padding: .5rem .8rem; border-radius: .75rem; z-index: 3; }
   .story-owner { position: absolute; left: .8rem; right: .8rem; bottom: .8rem; z-index: 5; color: #fff; background: rgba(0,0,0,.55); border-radius: .75rem; padding: .5rem .8rem; font-size: .85rem; }
   .story-owner summary { cursor: pointer; list-style: none; }
+  .story-owner:has(details[open]) { background: rgba(18,18,18,.94); }
+  .story-owner .filled, .story-act.on .material-symbols-outlined { font-variation-settings: 'FILL' 1; }
+  .story-viewers { max-height: 38vh; overflow-y: auto; }
+  .story-viewers .row-v { display: flex; align-items: center; gap: .6rem; padding: .35rem 0; }
+  .story-viewers .row-v img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; }
+  .story-viewers a { color: #fff; text-decoration: none; font-weight: 600; }
+  .story-switches .form-check-input { background-color: rgba(255,255,255,.25); border-color: rgba(255,255,255,.4); }
+  .story-switches .form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
+  .story-actions { position: absolute; left: .8rem; right: .8rem; bottom: .8rem; z-index: 5; display: flex; align-items: center; gap: .5rem; }
+  .story-actions .form-control { background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.55); color: #fff; border-radius: 2rem; }
+  .story-actions .form-control::placeholder { color: rgba(255,255,255,.75); }
+  .story-act { background: transparent; border: 0; color: #fff; width: 42px; height: 42px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; flex-shrink: 0; }
+  .story-act .material-symbols-outlined { font-size: 28px; text-shadow: 0 1px 3px rgba(0,0,0,.5); }
+  .story-act.on { color: #ff3b5c; }
+  .story-act.pop { animation: pop .3s ease; }
+  @keyframes pop { 50% { transform: scale(1.3); } }
+  .story-sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; background: rgba(20,20,20,.96); color: #fff; padding: 1rem; border-radius: 1rem 1rem 0 0; }
+  .story-toast { position: absolute; left: 50%; top: 4.5rem; transform: translateX(-50%); z-index: 7; background: rgba(0,0,0,.8); color: #fff; padding: .45rem .9rem; border-radius: 2rem; font-size: .85rem; white-space: nowrap; }
   .story-tap { position: absolute; top: 4rem; bottom: 5rem; width: 35%; border: 0; background: transparent; z-index: 2; }
   .story-tap.prev { left: 0; } .story-tap.next { right: 0; }
 </style>
@@ -100,7 +163,9 @@
     if (!isMe) fetch('/stories/' + slides[i].dataset.id + '/seen', {method: 'POST'}).catch(() => {});
   }
   function tick(now) {
-    const open = slides[i].querySelector('details[open]');
+    const sheet = document.getElementById('shareSheet');
+    const open = slides[i].querySelector('details[open]') || (sheet && !sheet.hidden)
+      || document.activeElement?.matches('.story-reply input');  // typing a reply holds the story
     const v = slides[i].querySelector('video');
     if (paused || open) { started = now - elapsed; if (v && !v.paused) v.pause(); }
     else {
@@ -121,6 +186,88 @@
     if (e.key === 'Escape') location.href = {{ url_for('home')|tojson }};
     if (e.key === ' ') { paused = !paused; e.preventDefault(); }
   });
+  // ---- likes, replies and shares (viewers) / viewer list and switches (owner)
+  const toast = (text) => {
+    const t = document.getElementById('storyToast');
+    t.textContent = text; t.hidden = false;
+    clearTimeout(t._h); t._h = setTimeout(() => { t.hidden = true; }, 2200);
+  };
+  async function post(url, body) {
+    const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+    let d = {}; try { d = await r.json(); } catch (e) {}
+    if (!r.ok || d.ok === false) throw new Error(d.error || 'Something went wrong');
+    return d;
+  }
+  document.querySelectorAll('.story-like').forEach(b => b.addEventListener('click', async () => {
+    try {
+      const d = await post(b.dataset.url);
+      b.classList.toggle('on', d.liked); b.setAttribute('aria-pressed', d.liked);
+      b.classList.remove('pop'); void b.offsetWidth; if (d.liked) b.classList.add('pop');
+    } catch (e) { toast(e.message); }
+  }));
+  document.querySelectorAll('.story-reply').forEach(f => f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const input = f.querySelector('input'), text = input.value.trim();
+    if (!text) return;
+    input.disabled = true;
+    try { await post(f.dataset.url, {text}); input.value = ''; input.blur(); toast('Reply sent'); }
+    catch (err) { toast(err.message); }
+    input.disabled = false;
+  }));
+  const sheet = document.getElementById('shareSheet');
+  if (sheet) {
+    let shareUrl = '';
+    document.querySelectorAll('.story-share-btn').forEach(b => b.addEventListener('click', () => {
+      shareUrl = b.dataset.url; sheet.hidden = false;
+      document.getElementById('shareStatus').textContent = '';
+      document.getElementById('shareTo').focus();
+    }));
+    document.getElementById('shareClose').onclick = () => { sheet.hidden = true; };
+    document.getElementById('shareForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const to = document.getElementById('shareTo');
+      try {
+        const d = await post(shareUrl, {to: to.value});
+        to.value = ''; sheet.hidden = true; toast('Sent to ' + d.to);
+      } catch (err) { document.getElementById('shareStatus').textContent = err.message; }
+    });
+    document.getElementById('shareCopy').onclick = async () => {
+      const link = location.origin + location.pathname + '#s-' + slides[i].dataset.id;
+      try { await navigator.clipboard.writeText(link); toast('Link copied'); }
+      catch (e) { prompt('Copy this link:', link); }
+    };
+  }
+  // Owner: load who viewed each time the panel opens, and save the switches
+  document.querySelectorAll('.story-owner details').forEach(d => d.addEventListener('toggle', async () => {
+    if (!d.open) return;
+    const box = d.querySelector('.story-viewers');
+    box.textContent = 'Loading…';
+    try {
+      const r = await (await fetch(d.dataset.viewers)).json();
+      d.querySelector('.n-views').textContent = r.count;
+      const nl = d.querySelector('.n-likes'); if (nl) nl.textContent = r.likes;
+      box.textContent = '';
+      if (!r.viewers.length) { box.textContent = 'No one has seen this yet.'; return; }
+      r.viewers.forEach(v => {
+        const row = document.createElement('div'); row.className = 'row-v';
+        const img = document.createElement('img'); img.src = v.avatar; img.alt = '';
+        const a = document.createElement('a'); a.href = '/' + v.username; a.textContent = v.username;
+        const ago = document.createElement('span'); ago.className = 'small opacity-75'; ago.textContent = v.ago;
+        row.append(img, a, ago);
+        if (v.liked) {
+          const h = document.createElement('span'); h.className = 'material-symbols-outlined fs-6 filled ms-auto';
+          h.style.color = '#ff3b5c'; h.textContent = 'favorite'; h.title = 'Liked'; row.append(h);
+        }
+        box.append(row);
+      });
+    } catch (e) { box.textContent = "Couldn't load viewers."; }
+  }));
+  document.querySelectorAll('.story-switches').forEach(sw => sw.addEventListener('change', async () => {
+    const body = {};
+    sw.querySelectorAll('[data-opt]').forEach(c => { body[c.dataset.opt] = c.checked; });
+    try { await post(sw.dataset.url, body); toast('Saved'); } catch (e) { toast(e.message); }
+  }));
+
   const hash = location.hash.slice(1);
   const fromHash = slides.findIndex(s => s.id === hash);
   show(fromHash >= 0 ? fromHash : i);

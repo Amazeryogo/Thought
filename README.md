@@ -25,11 +25,12 @@ Upload PDFs and other files (images, audio, video, text, Office documents, archi
 
 PDFs, images, audio, video and text preview in the browser. You can rename files, change who can open them, and make a new link so the old one stops working.
 * Files are stored under `FILES_PATH` (default `FILES/`).
-* `FILES_MAX_MB` sets the per-file limit (default 4096) and `FILES_QUOTA_MB` the storage per user (default 20480).
+* `FILES_MAX_MB` sets the per-file limit (default 2048).
 
 ### Big uploads
 The gallery and Files pages take hundreds of files and many gigabytes in one go. Each file goes up in 32 MB pieces, so uploads get past proxy limits (like Cloudflare's 100 MB), show progress, and pick up where they left off if the connection drops.
-* `GALLERY_MAX_MB` (default 4096) limits one photo or video, and `GALLERY_QUOTA_MB` (default 20480) a user's whole gallery.
+* Each person gets one storage allowance shared by their gallery and their files: `STORAGE_QUOTA_MB` (default 2048).
+* `GALLERY_MAX_MB` (default 2048) limits one photo or video; `STORY_MAX_MB` (default 1024) one story; `GROUP_FILES_QUOTA_MB` (default 2048) each community's files.
 * Uploads stop while the server has less than `DISK_RESERVE_MB` (default 1024) free.
 
 ### 6) Communities

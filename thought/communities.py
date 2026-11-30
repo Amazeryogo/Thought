@@ -19,11 +19,12 @@ from flask import render_template, request, redirect, url_for, flash, abort, jso
 from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
 
-from core import app, db, ASCENDING, DESCENDING
-from models import User, Notification, get_username
-from moderation import has_perm, auto_flag, name_is_clean
-from profanity import filter_profanity
-import files as filestore
+from thought.core import app, db, ASCENDING, DESCENDING
+from thought.models import User, Notification, get_username
+from thought.moderation import has_perm, auto_flag, name_is_clean
+from thought.profanity import filter_profanity
+from thought import files as filestore
+from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
 
 # key -> (label, description)
 GROUP_PERMS = {
@@ -37,7 +38,7 @@ GROUP_PERMS = {
 }
 DEFAULT_MEMBER_PERMS = ["post", "chat", "upload_files"]
 VISIBILITIES = {"public": "Public", "invite": "Invite only"}
-GROUP_FILES_QUOTA = int(os.environ.get("GROUP_FILES_QUOTA_MB", "20480")) * 1024 * 1024
+GROUP_FILES_QUOTA = int(os.environ.get("GROUP_FILES_QUOTA_MB", "2048")) * 1024 * 1024
 CHAT_MAX = 1000
 
 
@@ -476,6 +477,8 @@ def group_messages(group_id):
         if not can(g, "chat"):
             return jsonify({"error": "You don't have permission to chat here."}), 403
         text = ((request.get_json(silent=True) or {}).get("text") or "").strip()
+        if text and not text_fits(current_user._id, text):
+            return jsonify({"error": TEXT_FULL}), 413
         if not text or len(text) > CHAT_MAX:
             return jsonify({"error": f"Messages must be 1 to {CHAT_MAX} characters."}), 400
         key, now = f"gchat:{current_user._id}", time.time()
@@ -486,6 +489,7 @@ def group_messages(group_id):
         m = {"_id": uuid.uuid4().hex, "group_id": group_id, "user_id": current_user._id,
              "text": filter_profanity(text), "ts": now}
         db.groupmsgs.insert_one(m)
+        text_written(current_user._id, m["text"])
         auto_flag("group_message", m["_id"], current_user._id, text, url_for("group_chat", group_id=group_id))
         return jsonify({"message": _msg_json(m, g)})
 
@@ -510,6 +514,7 @@ def group_message_delete(group_id, msg_id):
     if m["user_id"] != current_user._id and not can(g, "moderate"):
         return jsonify({"error": "You can't delete that message."}), 403
     db.groupmsgs.delete_one({"_id": msg_id})
+    text_freed(m["user_id"])
     return jsonify({"success": True})
 
 

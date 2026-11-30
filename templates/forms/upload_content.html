@@ -11,7 +11,7 @@
                     <p class="text-body-secondary small mb-4">Videos (MP4, WebM, MOV) and photos (PNG, JPG, GIF, WebP) show up in the gallery on your profile. Videos also appear in your followers' feeds. Pick as many as you like; up to {{ max_file|filesize }} each.</p>
                     <div class="mb-3">
                         <div class="d-flex justify-content-between small text-body-secondary mb-1">
-                            <span>Storage</span><span>{{ used|filesize }} of {{ quota|filesize }}</span>
+                            <span>Storage <span class="opacity-75">· shared with your files and post images</span></span><span>{{ used|filesize }} of {{ quota|filesize }}</span>
                         </div>
                         <div class="progress" style="height: 6px;"><div class="progress-bar" style="width: {{ [used / quota * 100, 100]|min }}%; background: var(--accent);"></div></div>
                     </div>

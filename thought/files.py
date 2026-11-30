@@ -20,12 +20,13 @@ from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
 
-from core import app, db, DESCENDING
-from profanity import filter_profanity
+from thought.core import app, db, DESCENDING, IMAGED
+from thought.profanity import filter_profanity
 
 FILES_PATH = os.environ.get("FILES_PATH", "FILES/")
-MAX_FILE_BYTES = int(os.environ.get("FILES_MAX_MB", "4096")) * 1024 * 1024
-QUOTA_BYTES = int(os.environ.get("FILES_QUOTA_MB", "20480")) * 1024 * 1024
+MAX_FILE_BYTES = int(os.environ.get("FILES_MAX_MB", "2048")) * 1024 * 1024
+# One allowance per person, shared by the Files page and the gallery
+QUOTA_BYTES = int(os.environ.get("STORAGE_QUOTA_MB", "2048")) * 1024 * 1024
 VISIBILITIES = ("private", "protected", "public")
 PASSWORD_ATTEMPTS, PASSWORD_WINDOW = 10, 600  # wrong passwords allowed per file and IP, per 10 minutes
 
@@ -133,14 +134,29 @@ def _set_visibility(rec_update, visibility, password, had_password):
 
 # ---------------------------------------------------------------- manager
 
+def _dir_size(path):
+    try:
+        return sum(e.stat().st_size for e in os.scandir(path) if e.is_file())
+    except FileNotFoundError:
+        return 0
+
+
+def storage_used(user_id):
+    """Bytes a person is using: shared files, their gallery and the images in their posts."""
+    from thought.uploads import gallery_used  # uploads imports this module
+    posts = _dir_size(os.path.join(IMAGED or "IMAGES", "users", secure_filename(user_id), "posts"))
+    return sum(r.get("size", 0) for r in db.filesdb.find({"user_id": user_id})) + gallery_used(user_id) + posts
+
+
 @app.route("/files")
 @login_required
 def files():
     recs = list(db.filesdb.find({"user_id": current_user._id}).sort("uploaded_at", DESCENDING))
-    used = sum(r.get("size", 0) for r in recs)
+    used = storage_used(current_user._id)
     counts = {v: sum(1 for r in recs if r["visibility"] == v) for v in VISIBILITIES}
     return render_template("files/manage.html", files=recs, used=used, quota=QUOTA_BYTES,
                            counts=counts, max_file=MAX_FILE_BYTES,
+                           inline_types={e: t[2] for e, t in TYPES.items()},
                            allowed=sorted(TYPES), views=sum(r.get("views", 0) for r in recs),
                            downloads=sum(r.get("downloads", 0) for r in recs))
 
@@ -160,7 +176,7 @@ def files_upload():
         flash(error)
         return redirect(url_for("files"))
 
-    used = sum(r.get("size", 0) for r in db.filesdb.find({"user_id": current_user._id}))
+    used = storage_used(current_user._id)
     folder = os.path.join(FILES_PATH, current_user._id)
     os.makedirs(folder, exist_ok=True)
 

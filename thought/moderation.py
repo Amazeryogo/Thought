@@ -18,9 +18,9 @@ from flask import render_template, request, redirect, url_for, flash, abort, jso
 from flask_login import login_required, current_user, logout_user
 from werkzeug.security import generate_password_hash, check_password_hash
 
-from core import app, db, DESCENDING
-from models import User, Notification, get_username
-from profanity import screen
+from thought.core import app, db, DESCENDING
+from thought.models import User, Notification, get_username
+from thought.profanity import screen
 
 TEAM_ID = "thought-moderation-team"
 TEAM_USERNAME = "ThoughtModTeam"

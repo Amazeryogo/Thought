@@ -29,7 +29,7 @@ from flask import (render_template, request, redirect, url_for, flash, jsonify,
 from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
 
-from core import app, db, DESCENDING
+from thought.core import app, db, DESCENDING
 
 QUIZ_ENABLED = os.environ.get("QUIZ_ENABLED", "1").lower() not in ("0", "false", "off", "no")
 QUIZ_PATH = os.environ.get("QUIZ_PATH", "QUIZ/")

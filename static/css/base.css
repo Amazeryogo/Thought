@@ -193,3 +193,7 @@ pre.code-block { background: #1d1d1d; color: #e8e8e8; border-radius: .75rem; }
 .story-item .story-add .plus { position: absolute; right: -2px; bottom: -2px; width: 22px; height: 22px; border-radius: 50%; background: #1d1d1d; color: #fff; border: 2px solid var(--bs-body-bg); display: flex; align-items: center; justify-content: center; font-size: 16px; }
 .story-item .name { display: block; margin-top: .25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .album-chips .btn { white-space: nowrap; }
+
+/* Story replies and shares inside DMs */
+.message-bubble .story-ref { color: inherit; opacity: .8; text-decoration: none; }
+.message-bubble .story-ref:hover { opacity: 1; text-decoration: underline; }
