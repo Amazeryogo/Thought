@@ -22,6 +22,7 @@
           </div>
 
         <div class="card-footer p-3 flex-shrink-0">
+          <div id="e2e-box"></div>
           <form id="chat-form" onsubmit="return false;">
             <div class="input-group">
               <input id="chatInput" type="text" class="form-control border-0 bg-body-secondary rounded-pill px-4" placeholder="Type your message..." autocomplete="off">
@@ -39,6 +40,7 @@
 <script>
     const RECIPIENT = "{{ recipient }}";
     const CURRENT_USER = "{{ current_user._id }}";
+    const OTHER_NAME = {{ other_user.username|tojson }};
 </script>
 <script src="{{ url_for('static', filename='js/message-page.js') }}"></script>
 

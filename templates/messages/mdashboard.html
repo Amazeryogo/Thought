@@ -27,7 +27,7 @@
                                                     {% if conv.last_message.sender == current_user._id %}
                                                         <span class="text-primary fw-bold">You:</span>
                                                     {% endif %}
-                                                    {{ conv.last_message.message }}
+                                                    {% if conv.last_message.enc %}<span class="e2e-preview" data-enc="{{ conv.last_message.enc }}" data-peer="{{ conv._id }}" data-sender="{{ conv.last_message.sender }}"><span class="material-symbols-outlined fs-6 align-middle">lock</span> Encrypted message</span>{% else %}{{ conv.last_message.message }}{% endif %}
                                                 </p>
                                                 {% if conv.unread_count > 0 %}
                                                     <span class="badge rounded-pill text-bg-primary px-2 py-1 ms-2">{{ conv.unread_count }}</span>
@@ -81,5 +81,16 @@
         }
         setInterval(checkUpdates, 5000);
     });
+</script>
+<script>
+  // Open the previews of encrypted conversations when this browser is unlocked.
+  document.addEventListener('DOMContentLoaded', async () => {
+    const els = document.querySelectorAll('.e2e-preview');
+    if (!els.length || !window.E2E || (await E2E.status()) !== 'unlocked') return;
+    for (const el of els) {
+      const text = await E2E.openFrom(el.dataset.peer, {enc: el.dataset.enc, sender: el.dataset.sender});
+      if (text !== null) el.textContent = text;
+    }
+  });
 </script>
 {% endblock %}

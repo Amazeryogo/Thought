@@ -61,6 +61,15 @@
                     <hr class="my-4">
 
                     {% set me = my_record() %}
+                    <div>
+                        <h6 class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-5">lock</span>Encryption</h6>
+                        <p class="small mb-2 {{ '' if e2e_on() else 'text-body-secondary' }}" {% if e2e_on() %}style="color: var(--ok);"{% endif %}>
+                            {% if e2e_on() %}On. Your journal and messages with others who have it on are sealed with your passphrase.{% else %}Lock your journal and direct messages with a passphrase only you know.{% endif %}</p>
+                        <a href="{{ url_for('encryption') }}" class="btn btn-outline-dark w-100 rounded-pill">Manage encryption</a>
+                    </div>
+
+                    <hr class="my-4">
+
                     <div id="mute">
                         <h6 class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-5">visibility_off</span>Muted words</h6>
                         <p class="small text-body-secondary mb-2">Posts that use these words are folded away, with a button to show them anyway. One word or phrase per line.</p>

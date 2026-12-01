@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container pb-5">
+  <div class="row justify-content-center">
+    <div class="col-md-8 col-lg-6">
+      <div class="card">
+        <div class="card-body p-4">
+          <h2 class="text-center mb-2">Encryption</h2>
+          <p class="small text-body-secondary mb-4">Your journal and your direct messages can be locked with a passphrase that only you know.
+            They're sealed in your browser before they're sent, so the server, its backups and anyone with the disk only ever see scrambled text.</p>
+
+          <div id="e2e-status" class="small mb-3" aria-live="polite">Checking…</div>
+          <div id="e2e-progress" class="small text-body-secondary mb-3" aria-live="polite"></div>
+
+          <form id="setup" class="d-none">
+            <label class="form-label" for="p1">Choose a passphrase</label>
+            <input class="form-control mb-2" id="p1" type="password" minlength="10" autocomplete="new-password" required>
+            <label class="form-label" for="p2">Type it again</label>
+            <input class="form-control mb-2" id="p2" type="password" minlength="10" autocomplete="new-password" required>
+            <div class="form-text mb-3">At least 10 characters. A few random words is easy to remember and hard to guess. It's separate from your password.</div>
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" id="understand" required>
+              <label class="form-check-label small" for="understand">I understand that if I forget this passphrase, nobody can get my journal or encrypted messages back. Not a password reset, not an admin.</label>
+            </div>
+            <button class="btn btn-dark rounded-pill w-100">Turn on encryption</button>
+          </form>
+
+          <form id="unlock" class="d-none">
+            <label class="form-label" for="up">Passphrase</label>
+            <input class="form-control mb-3" id="up" type="password" autocomplete="current-password" required>
+            <button class="btn btn-dark rounded-pill w-100">Unlock this browser</button>
+          </form>
+
+          <div id="unlocked" class="d-none">
+            <button id="lock" class="btn btn-outline-dark rounded-pill w-100 mb-2">Lock this browser</button>
+            <p class="small text-body-secondary mb-4">Locking forgets the keys here; you'll need the passphrase to read your journal and messages on this browser again. Signing out does the same.</p>
+
+            <h3 class="h6">Change passphrase</h3>
+            <form id="change" class="mb-4">
+              <input class="form-control mb-2" id="c0" type="password" placeholder="Current passphrase" autocomplete="current-password" required>
+              <input class="form-control mb-2" id="c1" type="password" minlength="10" placeholder="New passphrase" autocomplete="new-password" required>
+              <input class="form-control mb-2" id="c2" type="password" minlength="10" placeholder="New passphrase again" autocomplete="new-password" required>
+              <button class="btn btn-outline-dark rounded-pill w-100">Change passphrase</button>
+            </form>
+
+            <h3 class="h6">A readable copy</h3>
+            <p class="small text-body-secondary mb-2">Your browser opens your journal and messages and saves them as a file. The server never sees this copy.</p>
+            <button id="export" class="btn btn-outline-dark rounded-pill w-100 mb-4">Download my journal and messages</button>
+          </div>
+
+          <details id="reset-box" class="d-none mt-2">
+            <summary class="small">Forgot your passphrase?</summary>
+            <form id="reset" class="mt-3">
+              <p class="small text-danger">Starting over makes new keys. Your encrypted journal notes are deleted, and encrypted messages from before can't be read by you or the people you talked to.</p>
+              <input class="form-control mb-2" id="rpw" type="password" placeholder="Your account password" autocomplete="current-password" required>
+              <input class="form-control mb-2" id="r1" type="password" minlength="10" placeholder="New passphrase" autocomplete="new-password" required>
+              <input class="form-control mb-2" id="r2" type="password" minlength="10" placeholder="New passphrase again" autocomplete="new-password" required>
+              <button class="btn btn-outline-danger rounded-pill w-100">Delete encrypted notes and start over</button>
+            </form>
+          </details>
+
+          <div id="e2e-error" class="alert alert-danger small mt-3 d-none" role="alert"></div>
+          <p class="small text-body-secondary mt-4 mb-0">What's encrypted: journal notes, and direct messages and story replies between two people who have both turned this on.
+            Not encrypted: posts, comments, community chat, and who you message and when. In a conversation you can compare a safety number with the other person to check nobody swapped a key.</p>
+        </div>
+      </div>
+      <p class="text-center small mt-3"><a href="{{ url_for('settings') }}">Back to settings</a></p>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const show = (...ids) => ['setup', 'unlock', 'unlocked', 'reset-box'].forEach(id => $(id).classList.toggle('d-none', !ids.includes(id)));
+  const fail = msg => { const e = $('e2e-error'); e.textContent = msg; e.classList.toggle('d-none', !msg); };
+  const busy = (form, on) => form.querySelectorAll('button, input').forEach(el => el.disabled = on);
+  const progress = msg => { $('e2e-progress').textContent = msg || ''; };
+
+  async function refresh() {
+    const st = await E2E.status();
+    const text = {
+      unsupported: 'This browser can\'t do encryption here. Open Thought over HTTPS (or on localhost) in an up-to-date browser.',
+      off: 'Off.',
+      locked: 'On, but locked in this browser.',
+      unlocked: 'On and unlocked in this browser.',
+    }[st];
+    $('e2e-status').innerHTML = `<span class="material-symbols-outlined fs-6 align-middle">${st === 'unlocked' ? 'lock_open' : 'lock'}</span> ${text}`;
+    show(...{off: ['setup'], locked: ['unlock', 'reset-box'], unlocked: ['unlocked', 'reset-box'], unsupported: []}[st]);
+    return st;
+  }
+
+  async function sealOld() {
+    progress('Sealing what you wrote before…');
+    const r = await E2E.migrate(progress);
+    progress(r.notes || r.messages
+      ? `Sealed ${r.notes} journal note${r.notes === 1 ? '' : 's'} and ${r.messages} message${r.messages === 1 ? '' : 's'}.`
+      : '');
+  }
+
+  const handle = (id, fn) => $(id).addEventListener('submit', async e => {
+    e.preventDefault();
+    fail('');
+    busy(e.target, true);
+    try { await fn(e.target); } catch (ex) { fail(ex.message); }
+    busy(e.target, false);
+  });
+
+  handle('setup', async () => {
+    if ($('p1').value !== $('p2').value) throw new Error('The two passphrases don\'t match.');
+    progress('Making your keys…');
+    await E2E.setup($('p1').value);
+    await refresh();
+    await sealOld();
+  });
+  handle('unlock', async () => {
+    await E2E.unlock($('up').value);
+    $('up').value = '';
+    await refresh();
+    await sealOld();
+  });
+  handle('change', async () => {
+    if ($('c1').value !== $('c2').value) throw new Error('The two new passphrases don\'t match.');
+    await E2E.changePass($('c0').value, $('c1').value);
+    $('change').reset();
+    progress('Passphrase changed. Other browsers stay unlocked until they lock or sign out.');
+  });
+  handle('reset', async () => {
+    if ($('r1').value !== $('r2').value) throw new Error('The two new passphrases don\'t match.');
+    if (!confirm('Delete your encrypted journal notes and make new keys?')) return;
+    await E2E.reset($('r1').value, $('rpw').value);
+    $('reset').reset();
+    $('reset-box').open = false;
+    await refresh();
+    await sealOld();
+  });
+
+  $('lock').addEventListener('click', async () => { await E2E.lock(); progress(''); refresh(); });
+
+  $('export').addEventListener('click', async () => {
+    fail('');
+    try {
+      progress('Opening your journal and messages…');
+      const notes = await Promise.all((await E2E.api('/api/journal/all')).map(E2E.openNote));
+      const msgs = await E2E.api('/api/e2e/messages/all');
+      for (const m of msgs) {
+        if (m.enc) {
+          const text = await E2E.openFrom(m.peer, {enc: m.enc, sender: m.from_me ? E2E.ME : m.peer});
+          m.message = text === null ? '(can\'t be opened)' : text;
+        }
+        delete m.enc;
+      }
+      const data = {exported_at: new Date().toISOString(),
+                    journal: notes.map(n => ({title: n.title, body: n.body, created: n.created, updated: n.updated})),
+                    messages: msgs};
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}));
+      a.download = `thought-private-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      progress(`Saved ${notes.length} notes and ${msgs.length} messages.`);
+    } catch (ex) { fail(ex.message); progress(''); }
+  });
+
+  refresh().catch(ex => fail(ex.message));
+})();
+</script>
+{% endblock %}

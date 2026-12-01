@@ -58,7 +58,7 @@
       {% elif s.allow_replies or s.allow_likes or s.allow_shares %}
       <div class="story-actions">
         {% if s.allow_replies %}
-        <form class="story-reply flex-grow-1" data-url="{{ url_for('story_reply', story_id=s._id) }}">
+        <form class="story-reply flex-grow-1" data-url="{{ url_for('story_reply', story_id=s._id) }}" data-owner="{{ owner._id }}">
           <input class="form-control" maxlength="500" placeholder="Reply to {{ owner.username }}…" aria-label="Reply to {{ owner.username }}">
         </form>
         {% else %}<div class="flex-grow-1"></div>{% endif %}
@@ -210,7 +210,16 @@
     const input = f.querySelector('input'), text = input.value.trim();
     if (!text) return;
     input.disabled = true;
-    try { await post(f.dataset.url, {text}); input.value = ''; input.blur(); toast('Reply sent'); }
+    try {
+      // Replies land in your messages with the owner, so they're sealed when both of you have encryption on.
+      let body = {text};
+      if (window.E2E) {
+        const [st, peer] = await Promise.all([E2E.status(), E2E.api(`/api/e2e/key/${encodeURIComponent(f.dataset.owner)}`)]);
+        if (peer.on && st === 'locked') throw new Error('Your messages are encrypted. Unlock encryption in Settings first.');
+        if (peer.on && st === 'unlocked') body = {enc: await E2E.sealFor(f.dataset.owner, text)};
+      }
+      await post(f.dataset.url, body); input.value = ''; input.blur(); toast('Reply sent');
+    }
     catch (err) { toast(err.message); }
     input.disabled = false;
   }));

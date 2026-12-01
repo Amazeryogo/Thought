@@ -6,6 +6,50 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let lastMessageId = null;
     let isPolling = false;
+    let sealed = null;   // the conversation key, once both people have encryption and this browser is unlocked
+    let mustSeal = false;
+    const lockBox = document.getElementById("e2e-box");
+
+    // Fills a bubble with a message's text, opening it first if it was sealed.
+    function putText(el, msg) {
+        if (!msg.enc) { el.innerText = msg.message; return; }
+        el.innerText = "🔒 Encrypted message";
+        el.classList.add("opacity-75");
+        if (!window.E2E) return;
+        E2E.openFrom(RECIPIENT, msg).then(text => {
+            if (text === null) return;
+            el.innerText = text;
+            el.classList.remove("opacity-75");
+        });
+    }
+
+    async function setUpSealing() {
+        if (!window.E2E || !lockBox) return;
+        const [st, peer] = await Promise.all([E2E.status(), E2E.api(`/api/e2e/key/${encodeURIComponent(RECIPIENT)}`)]);
+        const note = (icon, html) => {
+            lockBox.innerHTML = `<div class="small text-body-secondary d-flex align-items-center gap-1 px-1 pb-2"><span class="material-symbols-outlined fs-6">${icon}</span><span>${html}</span></div>`;
+        };
+        const who = MiniMD.esc(OTHER_NAME, true);
+        mustSeal = st !== "off" && peer.on;
+        if (st === "unlocked" && peer.on) {
+            sealed = await E2E.conversation(RECIPIENT);
+            note("lock", `End-to-end encrypted. <a href="#" id="safety-link">Safety number</a>`);
+            document.getElementById("safety-link").onclick = e => {
+                e.preventDefault();
+                alert(`Safety number for you and ${OTHER_NAME}:\n\n${sealed.safety}\n\nCompare it with theirs, in person or on a call. If the numbers match, nobody swapped a key in between.`);
+            };
+            E2E.migrate().catch(() => {});
+        } else if (mustSeal) {
+            chatInput.disabled = true;
+            chatInput.placeholder = "Unlock encryption to send";
+            E2E.gate(lockBox, () => { chatInput.disabled = false; chatInput.placeholder = "Type your message..."; setUpSealing().then(() => pollMessages(true)); },
+                     "Unlock to read and send encrypted messages.");
+        } else if (st === "off" && peer.on) {
+            note("lock_open", `Not encrypted. ${who} has encryption on; <a href="/settings/encryption">turn it on</a> to seal this conversation.`);
+        } else if (st !== "off" && !peer.on) {
+            note("lock_open", `Not encrypted: ${who} hasn't turned on encryption yet.`);
+        }
+    }
 
     function appendMessage(msg, prepend = false) {
         const isSent = msg.sender === CURRENT_USER;
@@ -36,7 +80,7 @@ document.addEventListener('DOMContentLoaded', () => {
             bubble.appendChild(card);
             if (msg.story.kind !== "share") {
                 const text = document.createElement("div");
-                text.innerText = msg.message;
+                putText(text, msg);
                 bubble.appendChild(text);
             }
         } else if (msg.post) {
@@ -52,7 +96,7 @@ document.addEventListener('DOMContentLoaded', () => {
             card.append(by, title);
             bubble.appendChild(card);
         } else {
-            bubble.innerText = msg.message;
+            putText(bubble, msg);
         }
 
         const actions = document.createElement("div");
@@ -198,12 +242,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const message = chatInput.value.trim();
         if (!message) return;
 
+        if (mustSeal && !sealed) return;
         chatInput.value = "";
         try {
+            const body = sealed ? { recipient: RECIPIENT, enc: await E2E.sealFor(RECIPIENT, message) }
+                                : { recipient: RECIPIENT, message: message };
             const res = await fetch("/api/messages/send", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ recipient: RECIPIENT, message: message })
+                body: JSON.stringify(body)
             });
             const data = await res.json();
             if (data.success) {
@@ -214,6 +261,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    pollMessages();
-    setInterval(pollMessages, 3000);
+    setUpSealing().catch(e => console.error("Encryption check failed", e)).finally(() => {
+        pollMessages();
+        setInterval(pollMessages, 3000);
+    });
 });

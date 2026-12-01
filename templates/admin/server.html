@@ -112,6 +112,39 @@
   </div></div>
 
   <div class="card mb-3"><div class="card-body small">
+    <strong class="d-block">Encryption key</strong>
+    {% if not enc_on %}
+    Backups aren't encrypted{% if not key_id %} (<code>BACKUP_ENCRYPT=0</code>, or this server has no OpenSSL library){% endif %}.
+    {% else %}
+    <p class="mb-2">Backups are sealed with AES-256, so the backup folder and the second copy are unreadable without this key.
+      File names and sizes aren't hidden. {% if key_id %}Key <code>{{ key_id[:8] }}</code>{% if key_from_env %}, from <code>BACKUP_KEY</code>{% endif %}.{% else %}The key is made with the first encrypted backup.{% endif %}</p>
+    <p class="mb-2 text-danger">The key lives on this machine's disk. If that disk dies, you need a copy of the key to open the backups, so save it in a password manager or on paper now.</p>
+    {% if shown_key %}
+    <div class="alert alert-warning mb-2"><div class="mb-1">Your backup key:</div><code class="fs-6 user-select-all">{{ shown_key }}</code>
+      <div class="mt-2">To open a backup on another machine: put this in <code>BACKUP_KEY</code>, or run <code>python -m thought.vault decrypt &lt;backup&gt; &lt;output&gt; --key …</code>.</div></div>
+    {% elif key_id %}
+    <form method="post" action="{{ url_for('backup_key_show') }}" class="d-flex flex-wrap gap-2 mb-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="password" name="password" class="form-control form-control-sm" style="max-width: 16rem" placeholder="Your password" autocomplete="current-password" required>
+      <button class="btn btn-sm btn-dark rounded-pill">Show the key</button>
+    </form>
+    {% endif %}
+    {% if not key_from_env %}
+    <details>
+      <summary>Moving from another machine? Use its key</summary>
+      <form method="post" action="{{ url_for('backup_key_use') }}" class="d-flex flex-wrap gap-2 mt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input name="key" class="form-control form-control-sm" style="max-width: 22rem" placeholder="Backup key" autocomplete="off" required>
+        <input type="password" name="password" class="form-control form-control-sm" style="max-width: 12rem" placeholder="Your password" autocomplete="current-password" required>
+        <button class="btn btn-sm btn-outline-dark rounded-pill">Use this key</button>
+      </form>
+      <div class="text-body-secondary mt-1">New backups use it from then on. The current key is kept, so older backups still open.</div>
+    </details>
+    {% endif %}
+    {% endif %}
+  </div></div>
+
+  <div class="card mb-3"><div class="card-body small">
     <div class="d-flex flex-wrap align-items-center gap-2">
       <div class="me-auto">
         <strong class="d-block">Second copy</strong>
@@ -141,6 +174,7 @@
         <div class="d-flex flex-wrap align-items-center gap-2">
           <strong>{{ b.created|replace('T', ' ') if b.created else b.name }}</strong>
           {% if b.label and b.label != 'auto' %}<span class="badge text-bg-light border fw-normal">{{ b.label|replace('-', ' ') }}</span>{% endif %}
+          <span class="material-symbols-outlined fs-6 {{ '' if b.encrypted else 'text-warning' }}" title="{{ 'Encrypted with key ' ~ b.encrypted[:8] if b.encrypted else 'Not encrypted' }}">{{ 'lock' if b.encrypted else 'lock_open' }}</span>
           <span class="small text-body-secondary">{{ b.files or 0 }} files · took {{ b.seconds or 0 }}s</span>
           <div class="ms-auto d-flex gap-2">
             <a class="btn btn-sm btn-outline-dark rounded-pill" href="{{ url_for('backup_download', name=b.name) }}">Database .zip</a>

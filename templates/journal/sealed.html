@@ -1,0 +1,289 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  <div class="d-flex justify-content-between align-items-center mb-1">
+    <h1 class="h2 mb-0 d-flex align-items-center gap-2">Journal <span class="material-symbols-outlined text-body-secondary" title="End-to-end encrypted">lock</span></h1>
+    <a href="#new/" class="btn btn-dark btn-plus d-none" id="j-add" title="New note" aria-label="New note"><span class="material-symbols-outlined">add</span></a>
+  </div>
+  <p class="text-body-secondary mb-4">Private notes, sealed in your browser. The server only stores scrambled text. Link notes with <code>[[Note title]]</code>.</p>
+  <div id="j-gate"></div>
+  <div id="j-view" aria-live="polite"></div>
+</div>
+
+<template id="t-list">
+  <form class="mb-4" role="search" onsubmit="return false">
+    <input class="form-control" type="search" id="j-q" placeholder="Search your notes" aria-label="Search your notes">
+  </form>
+  <div id="j-resurface"></div>
+  <div class="list-group" id="j-list"></div>
+  <div class="text-center text-body-secondary py-5 d-none" id="j-empty">
+    <span class="material-symbols-outlined display-4 d-block mb-2">edit_note</span><span></span>
+  </div>
+</template>
+
+<template id="t-note">
+  <a href="#" class="small text-body-secondary text-decoration-none d-inline-flex align-items-center gap-1 mb-3"><span class="material-symbols-outlined fs-6">arrow_back</span>Journal</a>
+  <div class="card">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap align-items-start gap-2 mb-1">
+        <h1 class="h3 mb-0 me-auto" data-f="title"></h1>
+        <a class="btn btn-sm btn-outline-dark rounded-pill" data-f="edit">Edit</a>
+        <button class="btn btn-sm btn-outline-dark rounded-pill" data-f="publish" title="Make a draft post from this note. The post isn't encrypted.">Turn into post</button>
+        <button class="btn btn-sm btn-outline-danger rounded-pill" data-f="delete">Delete</button>
+      </div>
+      <div class="small text-body-secondary mb-4" data-f="updated"></div>
+      <div class="note-body markdown-body" data-f="html"></div>
+    </div>
+  </div>
+  <div class="card my-4">
+    <h2 class="card-header h6 py-3 mb-0" data-f="backhead"></h2>
+    <div class="list-group list-group-flush" data-f="back"></div>
+  </div>
+</template>
+
+<template id="t-edit">
+  <h1 class="h2 mb-4" data-f="heading"></h1>
+  <form>
+    <div class="mb-3">
+      <label class="form-label" for="j-title">Title</label>
+      <input class="form-control" id="j-title" maxlength="120" required>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="j-body">Note</label>
+      <textarea class="form-control font-monospace" id="j-body" rows="16" maxlength="50000"></textarea>
+      <div class="form-text">Markdown works. Link another note with <code>[[Its title]]</code>; a link to a note that doesn't exist yet lets you create it.</div>
+    </div>
+    <div class="alert alert-warning small d-none" role="alert"></div>
+    <div class="d-flex gap-2">
+      <button class="btn btn-dark rounded-pill px-4">Save</button>
+      <a class="btn btn-outline-dark rounded-pill px-4" data-f="cancel">Cancel</a>
+    </div>
+  </form>
+</template>
+
+<script>
+(() => {
+  const LINK = /\[\[([^\[\]\n]{1,120})\]\]/g;
+  const view = document.getElementById('j-view');
+  const key = t => (t || '').trim().toLowerCase();
+  const fmt = iso => {
+    if (!iso) return '';
+    const d = new Date(iso), p = n => String(n).padStart(2, '0');
+    return `${d.toLocaleString('en', {month: 'short'})} ${p(d.getDate())}, ${d.getFullYear()} - ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  const linksIn = body => new Set([...(body || '').matchAll(LINK)].map(m => key(m[1])));
+  let notes = [];
+
+  const byId = id => notes.find(n => n._id === id);
+  const byTitle = t => notes.find(n => key(n.title) === key(t));
+  const stamp = tpl => document.getElementById(tpl).content.cloneNode(true);
+  const field = (root, f) => root.querySelector(`[data-f="${f}"]`);
+
+  async function load() {
+    notes = await Promise.all((await E2E.api('/api/journal/all')).map(E2E.openNote));
+    notes.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+  }
+
+  function renderBody(body) {
+    const unesc = s => { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; };
+    return MiniMD.render(body).replace(LINK, (_, raw) => {
+      const title = unesc(raw).trim(), n = byTitle(title), label = MiniMD.esc(title, true);
+      return n ? `<a href="#n/${n._id}" class="wikilink">${label}</a>`
+               : `<a href="#new/${encodeURIComponent(title)}" class="wikilink missing" title="No note yet: create it">${label}</a>`;
+    });
+  }
+
+  function link(n, extra) {
+    const a = document.createElement('a');
+    a.href = `#n/${n._id}`;
+    a.className = 'list-group-item list-group-item-action';
+    a.textContent = n.title;
+    if (extra) a.prepend(extra);
+    return a;
+  }
+
+  function showList() {
+    const root = stamp('t-list');
+    view.replaceChildren(root);
+    const q = document.getElementById('j-q'), list = document.getElementById('j-list');
+    const draw = () => {
+      const term = q.value.trim().toLowerCase();
+      const shown = notes.filter(n => !term || n.title.toLowerCase().includes(term) || n.body.toLowerCase().includes(term));
+      list.replaceChildren(...shown.map(n => {
+        const a = document.createElement('a');
+        a.href = `#n/${n._id}`;
+        a.className = 'list-group-item list-group-item-action py-3';
+        a.innerHTML = `<div class="d-flex justify-content-between gap-2"><span class="fw-semibold"></span>
+          <small class="text-body-secondary text-nowrap"></small></div><div class="small text-body-secondary"></div>`;
+        a.querySelector('.fw-semibold').textContent = n.title;
+        a.querySelector('small').textContent = fmt(n.updated);
+        const b = n.body.replace(/\s+/g, ' ');
+        a.querySelector('div.small').textContent = b.length > 160 ? b.slice(0, 157) + '...' : b;
+        return a;
+      }));
+      const empty = document.getElementById('j-empty');
+      empty.classList.toggle('d-none', shown.length > 0);
+      empty.querySelector('span:last-child').textContent = term ? 'No notes match.' : 'No notes yet. Start one with the + button.';
+      document.getElementById('j-resurface').classList.toggle('d-none', !!term);
+    };
+    q.addEventListener('input', draw);
+    resurface();
+    draw();
+  }
+
+  // The same picks as the unencrypted journal: this day in earlier years, an old note, notes not linked to anything.
+  function resurface() {
+    const box = document.getElementById('j-resurface');
+    if (notes.length < 2) return;
+    const today = new Date(), titles = new Set(notes.map(n => key(n.title))), linkedTo = new Set();
+    notes.forEach(n => linksIn(n.body).forEach(t => titles.has(t) && linkedTo.add(t)));
+    const created = n => new Date(n.created || Date.now());
+    const onDay = notes.filter(n => created(n).getMonth() === today.getMonth() && created(n).getDate() === today.getDate()
+                                    && created(n).getFullYear() < today.getFullYear());
+    const lonely = notes.filter(n => ![...linksIn(n.body)].some(t => titles.has(t)) && !linkedTo.has(key(n.title)))
+                        .sort((a, b) => (a.updated || '').localeCompare(b.updated || '')).slice(0, 3);
+    const old = notes.filter(n => new Date(n.updated || Date.now()) < new Date(Date.now() - 30 * 86400000));
+    const seed = [...(today.toDateString() + E2E.ME)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+    const pick = old.length ? old[seed % old.length] : null;
+    if (!onDay.length && !lonely.length && !pick) return;
+    const card = document.createElement('div');
+    card.className = 'card mb-4';
+    card.innerHTML = `<div class="card-body"><h2 class="h6 d-flex align-items-center gap-1 mb-3"><span class="material-symbols-outlined fs-5" style="color: var(--accent);">history</span>Worth another look</h2></div>`;
+    const body = card.firstChild;
+    const line = (n, label) => {
+      const a = document.createElement('a');
+      a.href = `#n/${n._id}`;
+      a.className = 'd-block mb-2';
+      a.innerHTML = '<span class="small text-body-secondary"></span> ';
+      a.firstChild.textContent = label + ' ·';
+      a.append(n.title);
+      body.append(a);
+    };
+    onDay.forEach(n => { const y = today.getFullYear() - created(n).getFullYear(); line(n, `On this day, ${y} year${y === 1 ? '' : 's'} ago`); });
+    if (pick) line(pick, `Not touched since ${fmt(pick.updated)}`);
+    if (lonely.length) {
+      const p = document.createElement('div');
+      p.className = 'small text-body-secondary mt-3 mb-1';
+      p.textContent = 'Not linked to anything yet. Could they connect to another note?';
+      const wrap = document.createElement('div');
+      wrap.className = 'd-flex flex-wrap gap-2';
+      lonely.forEach(n => {
+        const a = document.createElement('a');
+        a.href = `#n/${n._id}`;
+        a.className = 'badge rounded-pill text-bg-light border fw-normal text-decoration-none';
+        a.textContent = n.title;
+        wrap.append(a);
+      });
+      body.append(p, wrap);
+    }
+    box.append(card);
+  }
+
+  function showNote(n) {
+    const root = stamp('t-note');
+    field(root, 'title').textContent = n.title;
+    field(root, 'updated').textContent = `Updated ${fmt(n.updated)}`;
+    field(root, 'html').innerHTML = renderBody(n.body);
+    field(root, 'edit').href = `#e/${n._id}`;
+    const back = notes.filter(o => o._id !== n._id && linksIn(o.body).has(key(n.title)));
+    field(root, 'backhead').textContent = `Linked from ${back.length} note${back.length === 1 ? '' : 's'}`;
+    if (back.length) field(root, 'back').replaceChildren(...back.map(o => link(o)));
+    else {
+      const d = document.createElement('div');
+      d.className = 'card-body small text-body-secondary';
+      d.innerHTML = 'No other note links here yet. Write <code></code> in another note.';
+      d.querySelector('code').textContent = `[[${n.title}]]`;
+      field(root, 'back').replaceWith(d);
+    }
+    field(root, 'delete').addEventListener('click', async () => {
+      if (!confirm('Delete this note?')) return;
+      await E2E.api(`/api/journal/${n._id}/delete`, {});
+      notes = notes.filter(o => o !== n);
+      location.hash = '';
+    });
+    field(root, 'publish').addEventListener('click', async () => {
+      if (!confirm('Make a draft post from this note? Posts aren\'t encrypted: the server can read what you post.')) return;
+      try {
+        const r = await E2E.api('/api/journal/publish', {title: n.title, body: n.body});
+        location.href = r.url;
+      } catch (e) { alert(e.message); }
+    });
+    view.replaceChildren(root);
+    document.title = `${n.title} · Thought`;
+  }
+
+  function showEdit(n, newTitle) {
+    const root = stamp('t-edit');
+    field(root, 'heading').textContent = n ? 'Edit note' : 'New note';
+    field(root, 'cancel').href = n ? `#n/${n._id}` : '#';
+    view.replaceChildren(root);
+    const title = document.getElementById('j-title'), body = document.getElementById('j-body');
+    const warn = view.querySelector('[role=alert]');
+    title.value = n ? n.title : newTitle || '';
+    body.value = n ? n.body : '';
+    (n ? body : title).focus();
+    view.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button');
+      const t = title.value.trim().slice(0, 120), b = body.value.slice(0, 50000);
+      const clash = byTitle(t);
+      warn.classList.add('d-none');
+      if (!t) return show('Give the note a title.');
+      if (clash && clash !== n) return show('You already have a note with that title.');
+      btn.disabled = true;
+      try {
+        const batch = [{...(n ? {_id: n._id} : {}), ...(await E2E.sealNote({title: t, body: b}))}];
+        const fixes = [];
+        if (n && key(t) !== key(n.title)) {
+          const rx = new RegExp('\\[\\[\\s*' + n.title.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\]\\]', 'gi');
+          for (const o of notes) {
+            if (o === n) continue;
+            const fixed = o.body.replace(rx, `[[${t}]]`);
+            if (fixed !== o.body) {
+              fixes.push([o, fixed]);
+              batch.push({_id: o._id, keep_time: true, ...(await E2E.sealNote({title: o.title, body: fixed}))});
+            }
+          }
+        }
+        const r = await E2E.api('/api/journal/save', {notes: batch});
+        fixes.forEach(([o, fixed]) => { o.body = fixed; });
+        const now = new Date().toISOString();
+        if (n) Object.assign(n, {title: t, body: b, updated: now, enc: true});
+        else notes.unshift({_id: r.ids[0], title: t, body: b, created: now, updated: now, enc: true});
+        location.hash = `#n/${n ? n._id : r.ids[0]}`;
+      } catch (ex) {
+        show(ex.message);
+        btn.disabled = false;
+      }
+    });
+    function show(msg) { warn.textContent = msg; warn.classList.remove('d-none'); }
+  }
+
+  function route() {
+    const h = decodeURIComponent(location.hash.slice(1));
+    document.title = 'Journal · Thought';
+    window.scrollTo(0, 0);
+    let m;
+    if ((m = h.match(/^n\/(.+)$/))) return byId(m[1]) ? showNote(byId(m[1])) : showList();
+    if ((m = h.match(/^e\/(.+)$/))) return byId(m[1]) ? showEdit(byId(m[1])) : showList();
+    if ((m = h.match(/^new\/?(.*)$/s))) {
+      const existing = m[1] && byTitle(m[1]);
+      return existing ? showNote(existing) : showEdit(null, m[1]);
+    }
+    showList();
+  }
+
+  E2E.gate(document.getElementById('j-gate'), async () => {
+    view.textContent = 'Opening your notes…';
+    try {
+      await E2E.migrate();
+      await load();
+      document.getElementById('j-add').classList.remove('d-none');
+      window.addEventListener('hashchange', route);
+      route();
+    } catch (e) { view.textContent = e.message; }
+  }, 'Your journal is encrypted. Unlock it to read and write.');
+})();
+</script>
+{% endblock %}

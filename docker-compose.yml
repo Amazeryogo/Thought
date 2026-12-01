@@ -22,6 +22,8 @@ services:
       - BACKUPS
       - BACKUP_KEEP
       - BACKUP_HOUR
+      - BACKUP_KEY
+      - BACKUP_ENCRYPT
       - OFFSITE_PATH
       - OFFSITE_KEEP
       - ALERT_EMAIL

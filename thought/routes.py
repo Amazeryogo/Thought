@@ -1175,11 +1175,18 @@ def get_messages():
 def send_dm():
     data = request.get_json()
     recipient = data.get("recipient")
-    content = filter_profanity(data.get("message"))
+    sealed = data.get("enc")
+    if sealed:
+        # Sealed in the browser: the server can't read it, so it can't filter or flag it either.
+        if not (e2e.is_on(current_user._id) and e2e.is_on(recipient)):
+            return jsonify({"success": False, "error": "Encryption isn't set up for this conversation."}), 409
+        sealed, content = e2e._b64(sealed, 20000), ""
+    else:
+        content = filter_profanity(data.get("message"))
 
-    if not recipient or not content:
+    if not recipient or not (content or sealed):
         return jsonify({"success": False, "error": "Missing data"}), 400
-    if not text_fits(current_user._id, content):
+    if not text_fits(current_user._id, content, sealed):
         return jsonify({"success": False, "error": TEXT_FULL}), 413
 
     recipient_user = User.get_by_id(recipient)
@@ -1187,9 +1194,10 @@ def send_dm():
         if current_user._id in recipient_user.blocked_users or recipient in current_user.json().get('blocked_users', []):
             return jsonify({"success": False, "error": "Message blocked."}), 403
 
-    msg = Messages.send_message(sender=current_user._id, receiver=recipient, message=content)
-    text_written(current_user._id, content)
-    auto_flag('message', msg.get('_id'), current_user._id, data.get("message"))
+    msg = Messages.send_message(sender=current_user._id, receiver=recipient, message=content, enc=sealed)
+    text_written(current_user._id, content, sealed)
+    if not sealed:
+        auto_flag('message', msg.get('_id'), current_user._id, data.get("message"))
     db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.utcnow()}})
     return jsonify({"success": True, "message": msg})
 
@@ -2111,7 +2119,7 @@ from thought.gallery import (media_with_albums, user_albums, album_from_form, ad
 from thought import uploads
 from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
 from thought.profanity import screen
-from thought import journal, issues, site, twofa, feeds, push, thumbs, schedule, account, wiki, digest
+from thought import journal, issues, site, twofa, feeds, push, thumbs, schedule, account, wiki, digest, e2e
 
 
 def _fix_timestamps():

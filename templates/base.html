@@ -16,6 +16,14 @@
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="theme-color" content="#111111">
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+    {% if current_user.is_authenticated %}
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="user-id" content="{{ current_user._id }}">
+    <script src="{{ url_for('static', filename='js/minimd.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/e2e.js') }}"></script>
+    {% else %}
+    <script>try { indexedDB.deleteDatabase('thought-e2e'); } catch (e) {}</script>
+    {% endif %}
     {% set feed_url = feed_for() %}{% if feed_url %}<link rel="alternate" type="application/atom+xml" title="Atom feed" href="{{ feed_url }}">{% endif %}
   </head>
   <body class="{% if session.get('theme') == 'dark' %}dark-mode{% endif %}">

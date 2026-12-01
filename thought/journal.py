@@ -75,6 +75,11 @@ def resurface(notes, today=None):
     return {"on_day": on_day, "lonely": lonely, "pick": pick, "now": today.year}
 
 
+def _sealed():
+    from thought.e2e import is_on
+    return is_on(current_user._id)
+
+
 def _form():
     return (request.form.get("title") or "").strip()[:TITLE_MAX], (request.form.get("body") or "")[:BODY_MAX]
 
@@ -93,6 +98,8 @@ def _problem(title, body, replacing=0, note_id=None):
 @app.route("/journal")
 @login_required
 def journal():
+    if _sealed():
+        return render_template("journal/sealed.html", title="Journal")
     q = request.args.get("q", "").strip()[:100]
     query = {"user_id": current_user._id}
     if q:
@@ -106,6 +113,8 @@ def journal():
 @app.route("/journal/new", methods=["GET", "POST"])
 @login_required
 def journal_new():
+    if _sealed():
+        return redirect(url_for("journal") + "#new/" + quote(request.args.get("title", "")[:TITLE_MAX]))
     if request.method == "POST":
         check_csrf()
         title, body = _form()
@@ -126,6 +135,8 @@ def journal_new():
 @app.route("/journal/<note_id>")
 @login_required
 def journal_note(note_id):
+    if _sealed():
+        return redirect(url_for("journal") + f"#n/{note_id}")
     n = _mine(note_id)
     return render_template("journal/note.html", note=n, html=render_note(n.get("body")), backlinks=backlinks(n),
                            title=n["title"])
@@ -134,6 +145,8 @@ def journal_note(note_id):
 @app.route("/journal/<note_id>/edit", methods=["GET", "POST"])
 @login_required
 def journal_edit(note_id):
+    if _sealed():
+        return redirect(url_for("journal") + f"#e/{note_id}")
     n = _mine(note_id)
     if request.method == "POST":
         check_csrf()
@@ -172,6 +185,8 @@ def journal_delete(note_id):
 def journal_publish(note_id):
     check_csrf()
     n = _mine(note_id)
+    if n.get("enc"):
+        abort(409)
     body = LINK.sub(lambda m: m.group(1), n.get("body") or "")
     if not text_fits(current_user._id, n["title"], body):
         flash(TEXT_FULL, "warning")

@@ -431,16 +431,24 @@ def story_reply(story_id):
     s = _live_story(story_id)
     if not story_allows(s, "allow_replies"):
         return _err("Replies are turned off for this story.", 403)
-    raw = str((request.get_json(silent=True) or {}).get("text") or "").strip()[:REPLY_MAX]
-    if not raw:
+    data = request.get_json(silent=True) or {}
+    from thought import e2e
+    sealed = data.get("enc")
+    if sealed:
+        if not (e2e.is_on(current_user._id) and e2e.is_on(s["user_id"])):
+            return _err("Encryption isn't set up for this conversation.", 409)
+        sealed = e2e._b64(sealed, 20000)
+    raw = "" if sealed else str(data.get("text") or "").strip()[:REPLY_MAX]
+    if not raw and not sealed:
         return _err("Write a reply first.")
-    if not text_fits(current_user._id, raw):
+    if not text_fits(current_user._id, raw, sealed):
         return _err(TEXT_FULL, 413)
     owner = get_username(s["user_id"])
-    msg = Messages.send_message(sender=current_user._id, receiver=s["user_id"], message=filter_profanity(raw),
-                                story={"kind": "reply", "story_id": story_id, "owner": owner})
-    text_written(current_user._id, raw)
-    auto_flag("message", msg["_id"], current_user._id, raw)
+    msg = Messages.send_message(sender=current_user._id, receiver=s["user_id"], message=filter_profanity(raw) if raw else "",
+                                story={"kind": "reply", "story_id": story_id, "owner": owner}, enc=sealed)
+    text_written(current_user._id, raw, sealed)
+    if raw:
+        auto_flag("message", msg["_id"], current_user._id, raw)
     return jsonify(ok=True)
 
 

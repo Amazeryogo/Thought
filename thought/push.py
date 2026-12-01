@@ -192,7 +192,7 @@ def push_latest():
     m = next(iter(db.messagesdb.find({"receiver": current_user._id, "read": False}).sort("timestamp", DESCENDING).limit(1)), None)
     if m and (not n or m["timestamp"] >= n["timestamp"]):
         who = get_username(m["sender"])
-        text = m.get("message") or ("sent a photo" if m.get("media") else "sent a message")
+        text = "sent an encrypted message" if m.get("enc") else m.get("message") or ("sent a photo" if m.get("media") else "sent a message")
         return jsonify(title=who, body=text[:140], url=url_for("message_page", username=who), tag="dm-" + m["sender"])
     if n:
         who = get_username(n.get("sender_id")) or "Someone"

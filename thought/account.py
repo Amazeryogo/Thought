@@ -120,7 +120,12 @@ def build_zip(me, out):
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
         z.writestr("thought-data.json", json.dumps(data, default=str, indent=2), compress_type=zipfile.ZIP_DEFLATED)
         used = set()
+        if any(n.get("enc") for n in data["journal"]):
+            z.writestr("journal/ENCRYPTED.txt", "Your journal is end-to-end encrypted, so the server can't put it here as text.\n"
+                       "Get a readable copy from Settings > Encryption > Download my journal and messages.\n")
         for n in data["journal"]:
+            if n.get("enc"):
+                continue
             z.writestr(f"journal/{_note_name(n.get('title'), used)}", f"# {n.get('title')}\n\n{n.get('body') or ''}\n",
                        compress_type=zipfile.ZIP_DEFLATED)
         used = set()

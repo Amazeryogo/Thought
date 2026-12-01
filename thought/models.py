@@ -322,6 +322,7 @@ class Messages:
         self.read = read
         self.story = story
         self.post = post
+        self.enc = kwargs.get('enc')
 
     def json(self):
         if isinstance(self.timestamp, str):
@@ -338,14 +339,15 @@ class Messages:
             "media": self.media,
             "read": self.read,
             "story": self.story,
-            "post": self.post
+            "post": self.post,
+            "enc": self.enc
         }
 
 
     @classmethod
-    def send_message(cls, sender, receiver, message, media=None, story=None, post=None):
+    def send_message(cls, sender, receiver, message, media=None, story=None, post=None, enc=None):
         timestamp = bruh.now()
-        new_message = cls(sender=sender, receiver=receiver, timestamp=timestamp, message=message, media=media, story=story, post=post)
+        new_message = cls(sender=sender, receiver=receiver, timestamp=timestamp, message=message, media=media, story=story, post=post, enc=enc)
         new_message.save_to_db()
         from thought import push
         push.notify(receiver)
@@ -398,7 +400,8 @@ class Messages:
             "media": self.media,
             "read": self.read,
             "story": self.story,
-            "post": self.post
+            "post": self.post,
+            "enc": self.enc
         })
 
 

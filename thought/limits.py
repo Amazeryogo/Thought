@@ -97,9 +97,9 @@ def _size(*parts):
 def _measure(user_id):
     total = sum(_size(p.get("title"), p.get("content")) for p in db.postdb.find({"user_id": user_id}))
     total += sum(_size(c.get("content")) for c in db.commentdb.find({"user_id": user_id}))
-    total += sum(_size(m.get("message")) for m in db.messagesdb.find({"sender": user_id}))
+    total += sum(_size(m.get("message"), m.get("enc")) for m in db.messagesdb.find({"sender": user_id}))
     total += sum(_size(m.get("text")) for m in db.groupmsgs.find({"user_id": user_id}))
-    total += sum(_size(n.get("title"), n.get("body")) for n in db.journaldb.find({"user_id": user_id}))
+    total += sum(_size(n.get("title"), n.get("body"), n.get("t"), n.get("b")) for n in db.journaldb.find({"user_id": user_id}))
     for i in db.issuesdb.find({}):
         if i.get("author") == user_id:
             total += _size(i.get("title"), i.get("body"))

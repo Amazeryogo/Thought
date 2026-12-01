@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from flask import render_template, request, redirect, url_for, flash, abort, send_file
 
-from thought import database, mailer
+from thought import database, mailer, vault
 from thought.auth import login_required, current_user
 from thought.core import app, db, IMAGED, REPOS_PATH, DESCENDING
 from thought.files import FILES_PATH
@@ -40,6 +40,8 @@ ALERT_DISK_PCT = int(os.environ.get("ALERT_DISK_PERCENT", "90"))
 ALERT_TEMP = float(os.environ.get("ALERT_TEMP_C", "80"))
 ALERT_EVERY = 12 * 3600
 SKIP_DIRS = (".uploads", ".thumbs")
+KEY_FILE = os.path.join(DB_DIR, "backup.key")
+ENCRYPT_ON = os.environ.get("BACKUP_ENCRYPT", "1").lower() not in ("0", "false", "off", "no")
 NAME = re.compile(r"^\d{8}-\d{6}(-[a-z-]+)?$")
 
 
@@ -124,7 +126,51 @@ def _state(**changes):
     return db.sitedb.find_one({"_id": "backup"}) or {}
 
 
-def _mirror(src, dst, prev):
+def backup_key(create=True):
+    """The key backups are sealed with: BACKUP_KEY if it's set, else DB/backup.key, made the first time it's needed."""
+    if os.environ.get("BACKUP_KEY", "").strip():
+        return vault.parse_key(os.environ["BACKUP_KEY"])
+    try:
+        with open(KEY_FILE) as f:
+            return vault.parse_key(f.read())
+    except FileNotFoundError:
+        pass
+    if not create or not ENCRYPT_ON or not vault.available():
+        return None
+    try:
+        fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return backup_key(create=False)
+    with os.fdopen(fd, "w") as f:
+        f.write(vault.show_key(vault.new_key()) + "\n")
+    return backup_key(create=False)
+
+
+def key_for(kid):
+    """The current key or an older one kept in DB/ that matches a backup's key id."""
+    candidates = [backup_key(create=False)]
+    folder = os.path.dirname(KEY_FILE)
+    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if f.startswith(os.path.basename(KEY_FILE) + ".") and f.endswith(".old"):
+            try:
+                with open(os.path.join(folder, f)) as fh:
+                    candidates.append(vault.parse_key(fh.read()))
+            except (OSError, ValueError):
+                pass
+    return next((k for k in candidates if k and vault.key_id(k).hex() == kid), None)
+
+
+def _index(path):
+    try:
+        with open(os.path.join(path, "index.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _mirror(src, dst, prev, key=None, index=None, prev_index=None):
+    """Copy a folder into a backup, hard-linking files that haven't changed since the backup before.
+    With a key, files are sealed on the way, and index records each one's original size and time."""
     files = linked = 0
     for root, dirs, names in os.walk(src):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
@@ -142,6 +188,20 @@ def _mirror(src, dst, prev):
                 continue
             old = os.path.join(prev, rel, n) if prev else None
             done = False
+            if key is not None:
+                relp = os.path.normpath(os.path.join(rel, n))
+                sig = index[relp] = [st.st_size, int(st.st_mtime)]
+                if old and (prev_index or {}).get(relp) == sig:
+                    try:
+                        os.link(old, b)
+                        done = True
+                        linked += 1
+                    except OSError:
+                        pass
+                if not done:
+                    vault.encrypt_file(key, a, b)
+                files += 1
+                continue
             if old:
                 try:
                     o = os.stat(old)
@@ -189,20 +249,40 @@ def make_backup(label="auto", lock=None, protect=()):
         _state(running=True, started=started)
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
+        key = backup_key() if ENCRYPT_ON else None
+        kid = vault.key_id(key).hex() if key else None
         database.command("snapshot", dir=os.path.join(work, "DB"))
         for extra in os.listdir(DB_DIR) if os.path.isdir(DB_DIR) else []:
             if extra.endswith(".txt"):
                 shutil.copy2(os.path.join(DB_DIR, extra), os.path.join(work, "DB", extra))
-        prev = next((b["path"] for b in backups()), None)
+        if key:
+            for f in os.listdir(os.path.join(work, "DB")):
+                path = os.path.join(work, "DB", f)
+                vault.encrypt_file(key, path, path)
+        last = next(iter(backups()), None)
+        prev = last["path"] if last else None
+        # Only link to files sealed with the same key; a plain backup or another key means sealing everything again.
+        prev_index = _index(prev) if last and kid and last.get("encrypted") == kid else {}
+        if kid and not prev_index:
+            prev = None
+        if not kid and last and last.get("encrypted"):
+            prev = None
         files = linked = 0
-        for key, src in sources().items():
+        index = {}
+        for name_, src in sources().items():
             if os.path.isdir(src):
-                f, l = _mirror(src, os.path.join(work, key), os.path.join(prev, key) if prev else None)
+                index[name_] = {}
+                f, l = _mirror(src, os.path.join(work, name_), os.path.join(prev, name_) if prev else None,
+                               key=key, index=index[name_], prev_index=prev_index.get(name_))
                 files, linked = files + f, linked + l
+        if key:
+            with open(os.path.join(work, "index.json"), "w") as fh:
+                json.dump(index, fh)
         info = {"label": label, "created": started.isoformat(timespec="seconds"),
                 "seconds": round((datetime.now() - started).total_seconds(), 1),
-                "files": files, "linked": linked}
-        json.dump(info, open(os.path.join(work, "info.json"), "w"))
+                "files": files, "linked": linked, "encrypted": kid}
+        with open(os.path.join(work, "info.json"), "w") as fh:
+            json.dump(info, fh)
         os.rename(work, os.path.join(BACKUP_DIR, name))
         for old in [b for b in backups() if b["name"] not in protect][BACKUP_KEEP:]:
             shutil.rmtree(old["path"], ignore_errors=True)
@@ -244,22 +324,31 @@ def copy_offsite(name):
         return str(e)
 
 
-def _sync(src, dst):
+def _sync(src, dst, key=None, index=None):
     keep = set()
     for root, dirs, names in os.walk(src):
         rel = os.path.relpath(root, src)
         os.makedirs(os.path.join(dst, rel), exist_ok=True)
         for n in names:
             a, b = os.path.join(root, n), os.path.join(dst, rel, n)
-            keep.add(os.path.normpath(os.path.join(rel, n)))
+            relp = os.path.normpath(os.path.join(rel, n))
+            keep.add(relp)
+            sig = (index or {}).get(relp) if key is not None else None
             try:
                 sa, sb = os.stat(a), os.stat(b)
-                if sa.st_size == sb.st_size and int(sa.st_mtime) == int(sb.st_mtime):
+                if sig and [sb.st_size, int(sb.st_mtime)] == sig:
+                    continue
+                if key is None and sa.st_size == sb.st_size and int(sa.st_mtime) == int(sb.st_mtime):
                     continue
             except OSError:
                 pass
             tmp = b + ".restoring"
-            shutil.copy2(a, tmp)
+            if key is not None:
+                vault.decrypt_file(key, a, tmp)
+                if sig:
+                    os.utime(tmp, (sig[1], sig[1]))
+            else:
+                shutil.copy2(a, tmp)
             os.replace(tmp, b)
     for root, dirs, names in os.walk(dst, topdown=False):
         rel = os.path.relpath(root, dst)
@@ -274,22 +363,34 @@ def restore(name):
     lock = _lock()
     if not lock:
         return "Another backup or restore is running."
+    opened = os.path.join(BACKUP_DIR, ".restore-db")
     try:
         snap = os.path.join(BACKUP_DIR, name)
+        info = next((b for b in backups() if b["name"] == name), {})
+        key = None
+        if info.get("encrypted"):
+            key = key_for(info["encrypted"])
+            if not key:
+                return ("This backup was sealed with a different key. Put that key in BACKUP_KEY, or under "
+                        "Encryption key on this page, and try again.")
+            shutil.rmtree(opened, ignore_errors=True)
+            vault.decrypt_tree(key, os.path.join(snap, "DB"), opened)   # check every file opens before touching data
         _, err = make_backup("before-restore", lock=lock, protect=(name,))
         if err:
             return f"Couldn't save the current data first, so nothing was restored: {err}"
-        database.command("restore", dir=os.path.join(snap, "DB"))
-        for key, dst in sources().items():
-            src = os.path.join(snap, key)
+        database.command("restore", dir=opened if key else os.path.join(snap, "DB"))
+        index = _index(snap) if key else {}
+        for src_name, dst in sources().items():
+            src = os.path.join(snap, src_name)
             if os.path.isdir(src):
                 os.makedirs(dst, exist_ok=True)
-                _sync(src, dst)
+                _sync(src, dst, key, index.get(src_name))
         _state(last_restore=datetime.now(), last_restore_name=name)
         return None
     except Exception as e:
         return str(e)
     finally:
+        shutil.rmtree(opened, ignore_errors=True)
         lock.close()
 
 
@@ -429,6 +530,10 @@ def problems():
             hours = (datetime.now() - datetime.strptime(last["name"][:15], "%Y%m%d-%H%M%S")).total_seconds() / 3600
             if hours > 30:
                 out["backup_late"] = f"There hasn't been a nightly backup for {int(hours)} hours."
+    if ENCRYPT_ON and not os.environ.get("BACKUP_KEY", "").strip() and not st.get("key_shown") \
+            and backup_key(create=False):
+        out["key"] = ("Backups are encrypted, but nobody has saved a copy of the key yet. Without it they can't be "
+                      "opened if this disk dies: open Backups and use Show the key.")
     if OFFSITE_DIR and st.get("offsite_error"):
         out["offsite"] = f"Copying the backup to the second disk failed. {st['offsite_error']}"
     if OFFSITE_DIR and os.path.isdir(OFFSITE_DIR) and os.stat(OFFSITE_DIR).st_dev == os.stat(DB_DIR).st_dev:
@@ -494,17 +599,20 @@ run_every("alerts", 600, check_alerts, delay=120)
 
 @app.route("/admin/server")
 @login_required
-def server():
+def server(**extra):
     _need()
-    tab = request.args.get("tab", "health")
+    tab = extra.get("tab") or request.args.get("tab", "health")
     ctx = {"tab": tab, "title": "Server"}
     here = request.url_root.rstrip("/")
     if not app.config["PUBLIC_URL"] and site().get("base_url") != here:
         set_site(base_url=here)
     if tab == "backups":
+        key = backup_key(create=False)
         ctx.update(items=backups(), state=_state(), keep=BACKUP_KEEP, hour=BACKUP_HOUR, on=BACKUPS_ON,
                    where=BACKUP_DIR, offsite=OFFSITE_DIR, offsite_keep=OFFSITE_KEEP,
-                   offsite_items=backups(OFFSITE_DIR) if OFFSITE_DIR else [])
+                   offsite_items=backups(OFFSITE_DIR) if OFFSITE_DIR else [],
+                   enc_on=ENCRYPT_ON and vault.available(), key_id=vault.key_id(key).hex() if key else None,
+                   key_from_env=bool(os.environ.get("BACKUP_KEY", "").strip()), shown_key=extra.get("shown_key"))
     elif tab == "signups":
         pending = list(db.userdb.find({"pending": True}))
         invites = list(db.invitesdb.find({}).sort("created", DESCENDING).limit(50))
@@ -569,6 +677,61 @@ def alert_test():
     return redirect(url_for("server"))
 
 
+def _password_ok():
+    from werkzeug.security import check_password_hash
+    u = db.userdb.find_one({"_id": current_user._id}) or {}
+    return not hit_limit() and check_password_hash(u.get("password", ""), request.form.get("password") or "")
+
+
+def hit_limit():
+    from thought.limits import hit
+    return hit("backup_key", 5, 900, who=current_user._id)
+
+
+@app.route("/admin/server/backup-key", methods=["POST"])
+@login_required
+def backup_key_show():
+    check_csrf()
+    _need()
+    if not _password_ok():
+        flash("Wrong password.", "danger")
+        return redirect(url_for("server", tab="backups"))
+    key = backup_key()
+    if not key:
+        flash("Backups aren't encrypted on this server.", "warning")
+        return redirect(url_for("server", tab="backups"))
+    _audit("show_backup_key")
+    _state(key_shown=datetime.now())
+    resp = app.make_response(server(tab="backups", shown_key=vault.show_key(key)))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/admin/server/backup-key/use", methods=["POST"])
+@login_required
+def backup_key_use():
+    check_csrf()
+    _need()
+    if os.environ.get("BACKUP_KEY", "").strip():
+        flash("The key comes from BACKUP_KEY. Change it there.", "warning")
+    elif not _password_ok():
+        flash("Wrong password.", "danger")
+    else:
+        try:
+            key = vault.parse_key(request.form.get("key"))
+        except ValueError as e:
+            flash(str(e), "danger")
+            return redirect(url_for("server", tab="backups"))
+        if os.path.exists(KEY_FILE):
+            os.replace(KEY_FILE, f"{KEY_FILE}.{datetime.now():%Y%m%d-%H%M%S}.old")
+        fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(vault.show_key(key) + "\n")
+        _audit("use_backup_key")
+        flash("Using that key now. The old one is kept next to it in DB/, so backups made with it can still be opened.", "success")
+    return redirect(url_for("server", tab="backups"))
+
+
 def _snap(name):
     if not NAME.match(name or "") or not os.path.isdir(os.path.join(BACKUP_DIR, name)):
         abort(404)
@@ -609,10 +772,25 @@ def backup_delete(name):
 def backup_download(name):
     _need()
     folder = os.path.join(_snap(name), "DB")
+    key = None
+    if any(vault.is_sealed(os.path.join(folder, f)) for f in os.listdir(folder)):
+        info = next((b for b in backups() if b["name"] == name), {})
+        key = key_for(info.get("encrypted"))
+        if not key:
+            flash("This backup is encrypted and this server doesn't have its key.", "danger")
+            return redirect(url_for("server", tab="backups"))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(os.listdir(folder)):
-            z.write(os.path.join(folder, f), f"DB/{f}")
+            path = os.path.join(folder, f)
+            if vault.is_sealed(path):
+                try:
+                    z.writestr(f"DB/{f}", vault.decrypt_bytes(key, path))
+                except ValueError as e:
+                    flash(f"Couldn't open {f}: {e}", "danger")
+                    return redirect(url_for("server", tab="backups"))
+            else:
+                z.write(path, f"DB/{f}")
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=f"thought-{name}-database.zip")
 

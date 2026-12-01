@@ -59,6 +59,7 @@ Turn it on in Settings with any authenticator app (scan the QR code). Signing in
 Accounts with the **Run the server** privilege (the moderation team account has it) get a **Server** page:
 * **Health:** disk space, memory, CPU temperature, load, process memory and how much each kind of data takes up.
 * **Backups:** a backup every night at `BACKUP_HOUR` (default 3), keeping the last `BACKUP_KEEP` (default 7) in `BACKUP_PATH` (default `backups/`). Photos and files that didn't change are shared between backups, so each one only adds what's new. You can back up now, download the database as a zip, or restore a backup; restoring saves the current data as a backup first. `BACKUPS=0` turns the nightly backup off.
+* **Encrypted backups:** backups (and the second copy) are sealed with AES-256-GCM using a key the server makes the first time, kept in `DB/backup.key`. Save a copy of it (Backups → Show the key): if the disk dies, the backups can't be opened without it. On a new machine, set `BACKUP_KEY` or paste the key on the Backups tab. Without Thought running, `python -m thought.vault decrypt <backup folder> <output folder> --key <key>` opens a backup. File names and sizes aren't hidden. `BACKUP_ENCRYPT=0` turns it off.
 * **Second copy:** set `OFFSITE_PATH` to a folder on another disk (a USB drive or a mounted network share; see the commented volume in `docker-compose.yml`) and every backup is copied there too, keeping the last `OFFSITE_KEEP` (default 14).
 * **Alerts:** the server emails accounts with this privilege (or `ALERT_EMAIL`, comma-separated) when a backup fails or is more than 30 hours old, the second copy fails, a disk passes `ALERT_DISK_PERCENT` (default 90), or the processor reaches `ALERT_TEMP_C` (default 80). Each problem is emailed at most every 12 hours. The same problems show at the top of the Server page.
 * **Sign-ups:** open, invite-only (make invite links with a number of uses and an expiry), approval (an admin approves each new account), or closed. `SIGNUP_MODE` sets the starting mode.
@@ -71,7 +72,17 @@ Accounts with the **Run the server** privilege (the moderation team account has 
 ### 15) Community wikis
 Every community has a wiki. Members link pages with `[[Page title]]` (or `[[Page title|other words]]`), each page lists what links to it, and every edit is kept: see the history, compare versions, and restore an old one. A page called **Home** shows at the top. Owners can take "Edit wiki" away from members on the Manage page; moderators can delete pages.
 
-### 16) Your account
+### 16) End-to-end encryption
+In Settings → Encryption, each person can set a passphrase that locks their journal and direct messages. The browser seals them before sending, so the server, its database files and its backups only hold scrambled text.
+* The passphrase unlocks a random key; journal notes are sealed with it (AES-256-GCM). Each person also gets an ECDH P-256 key pair, and two people's keys give their conversation its own key. Messages and story replies are sealed when both people have encryption on; otherwise they're plain, and the chat says so.
+* Each browser is unlocked once with the passphrase and stays unlocked until it's locked or signs out. Unlocked keys can't be read out of the browser.
+* Conversations show a safety number both people can compare to make sure nobody swapped a key.
+* What was written before is sealed when encryption is turned on (messages once both people have it).
+* If the passphrase is forgotten, nobody can recover the notes or messages. Starting over deletes the encrypted notes.
+* Not encrypted: posts, comments, community chat, post and story shares, and who messages whom and when. Phone notifications only say "sent an encrypted message". Encrypted messages can't be filtered or flagged automatically.
+* It needs HTTPS (or `localhost`), because browsers only allow this kind of encryption there. The server sends the code that does the encrypting, so it protects against someone getting the data or backups, not against someone who takes over the running server.
+
+### 17) Your account
 * **Download my data** gives a zip of your posts and journal as Markdown, your photos, videos and files, and everything else as JSON.
 * **Delete my account** removes everything you made. Communities you own pass to their next moderator or member. Comments that have replies stay as "[deleted]".
 * **Weekly digest:** an opt-in email with challenges and replies to your posts, the best posts from people you follow, and what's new in your communities. It goes out on `DIGEST_DAY` (default `mon`) after `DIGEST_HOUR` (default 8). Links in it use `PUBLIC_URL`, or else the address an admin last opened the Server page at.
