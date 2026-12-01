@@ -19,6 +19,13 @@
     {% endfor %}
   </ul>
 
+  {% if problems %}
+  <div class="alert alert-warning">
+    <strong class="d-block mb-1">Needs a look</strong>
+    <ul class="mb-0 small">{% for k, m in problems.items() %}<li>{{ m }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
   {% if tab == 'health' %}
   <div class="row g-3">
     {% for d in h.disks %}
@@ -72,6 +79,20 @@
       </div></div>
     </div>
   </div>
+  <div class="card mt-3"><div class="card-body small d-flex flex-wrap align-items-center gap-2">
+    <div class="me-auto">
+      <strong class="d-block">Email alerts</strong>
+      {% if not mail_on %}Off: this server can't send email yet. Set the <code>MAIL_*</code> settings to get them.
+      {% elif not alert_to %}Nobody to send them to. Give an admin account an email address, or set <code>ALERT_EMAIL</code>.
+      {% else %}Sent to {{ alert_to|join(', ') }} when a backup fails or is late, a disk is nearly full, or the processor runs hot. At most every 12 hours per problem.{% endif %}
+    </div>
+    {% if mail_on and alert_to %}
+    <form method="post" action="{{ url_for('alert_test') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-sm btn-outline-dark rounded-pill">Send a test</button>
+    </form>
+    {% endif %}
+  </div></div>
   <p class="small text-body-secondary mt-3"><a href="?tab=health">Refresh</a></p>
 
   {% elif tab == 'backups' %}
@@ -80,7 +101,7 @@
       <div class="me-auto small">
         {% if on %}Backs up every night at {{ '%02d'|format(hour) }}:00 and keeps the last {{ keep }}.{% else %}Automatic backups are off (<code>BACKUPS=0</code>).{% endif %}
         Unchanged photos and files are shared between backups, so each one only adds what changed.
-        <div class="text-body-secondary">Saved in <code>{{ where }}</code>. Copy the database download somewhere else now and then.</div>
+        <div class="text-body-secondary">Saved in <code>{{ where }}</code>.{% if not offsite %} Copy the database download somewhere else now and then.{% endif %}</div>
       </div>
       <form method="post" action="{{ url_for('backup_now') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -88,6 +109,29 @@
       </form>
     </div>
     {% if state.last_error %}<div class="alert alert-danger small mt-3 mb-0">Last backup failed: {{ state.last_error }}</div>{% endif %}
+  </div></div>
+
+  <div class="card mb-3"><div class="card-body small">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <div class="me-auto">
+        <strong class="d-block">Second copy</strong>
+        {% if offsite %}
+        Each backup is also copied to <code>{{ offsite }}</code>, keeping the last {{ offsite_keep }}.
+        {% if state.offsite_ok %}Last copied {{ state.offsite_name }} at {{ state.offsite_ok.strftime('%Y-%m-%d %H:%M') }}.{% endif %}
+        {{ offsite_items|length }} cop{{ 'y' if offsite_items|length == 1 else 'ies' }} there now.
+        {% else %}
+        Off. Backups sit on the same disk as the data, so a dead disk takes both. Plug in a USB drive (or mount a network share),
+        mount it into the container, and set <code>OFFSITE_PATH</code> to that folder. See <code>docker-compose.yml</code>.
+        {% endif %}
+      </div>
+      {% if offsite %}
+      <form method="post" action="{{ url_for('offsite_now') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline-dark rounded-pill">Copy latest now</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if offsite and state.offsite_error %}<div class="alert alert-danger small mt-3 mb-0">Last copy failed: {{ state.offsite_error }}</div>{% endif %}
   </div></div>
 
   <div class="card overflow-hidden">

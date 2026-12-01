@@ -29,6 +29,8 @@ class PostForm(FlaskForm):
     poll_multiple = BooleanField('Allow multiple choices')
     is_draft = BooleanField('Save as Draft')
     confidence = IntegerField('How sure are you? (%)', render_kw={"min": 0, "max": 100, "placeholder": "Optional"})
+    cw = StringField('Content warning', render_kw={"maxlength": 80, "placeholder": "Optional, e.g. spoilers for the finale"})
+    publish_at = StringField('Publish later', render_kw={"type": "datetime-local"})
     submit = SubmitField('Post')
 
 

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+  <a href="{{ url_for('wiki_page', group_id=group._id, page_id=page._id) }}" class="small text-body-secondary text-decoration-none d-inline-flex align-items-center gap-1 mb-3"><span class="material-symbols-outlined fs-6">arrow_back</span>{{ page.title }}</a>
+  <div class="card overflow-hidden">
+    <h1 class="card-header h6 py-3 mb-0">History · {{ versions|length }} version{{ 's' if versions|length != 1 }}</h1>
+    <div class="list-group list-group-flush">
+      {% for v in versions %}
+      <a href="{{ url_for('wiki_version', group_id=group._id, page_id=page._id, n=v.n) }}" class="list-group-item list-group-item-action d-flex align-items-center gap-2">
+        <div class="flex-grow-1 min-w-0">
+          <div class="fw-semibold">Version {{ v.n + 1 }}{% if loop.first %} · current{% endif %}{% if v.title != page.title %} <span class="fw-normal text-body-secondary">· titled “{{ v.title }}”</span>{% endif %}</div>
+          <div class="small text-body-secondary">{{ v.who }} · {{ v.at|format_timestamp }}{% if v.note %} · {{ v.note }}{% endif %}</div>
+        </div>
+        <span class="small issue-open">+{{ v.added }}</span>
+        <span class="small" style="color: #b4532a;">−{{ v.removed }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+    <form class="flex-grow-1 d-flex gap-2" method="get" role="search">
+      <input class="form-control" name="q" value="{{ q }}" placeholder="Search the wiki" aria-label="Search the wiki">
+    </form>
+    {% if can_edit %}<a href="{{ url_for('wiki_new', group_id=group._id) }}" class="btn btn-dark rounded-pill px-3 d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-6">add</span>New page</a>{% endif %}
+  </div>
+
+  {% if home %}
+  <div class="card mb-3">
+    <div class="card-body p-4">
+      <div class="d-flex align-items-start gap-2 mb-3">
+        <h2 class="h4 mb-0 me-auto">{{ home.title }}</h2>
+        <a href="{{ url_for('wiki_page', group_id=group._id, page_id=home._id) }}" class="btn btn-sm btn-outline-dark rounded-pill">Open</a>
+      </div>
+      <div class="markdown-body wiki-body">{{ home_html }}</div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card overflow-hidden">
+    <h2 class="card-header h6 py-3 mb-0">{% if q %}{{ pages|length }} page{{ 's' if pages|length != 1 }} matching “{{ q }}”{% else %}All pages{% endif %}</h2>
+    {% if pages %}
+    <div class="list-group list-group-flush">
+      {% for p in pages %}
+      <a href="{{ url_for('wiki_page', group_id=group._id, page_id=p._id) }}" class="list-group-item list-group-item-action">
+        <div class="fw-semibold">{{ p.title }}</div>
+        <div class="small text-body-secondary">Edited by {{ p.editor }} · {{ p.updated|format_timestamp }}</div>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card-body small text-body-secondary">
+      {% if q %}Nothing matches.{% else %}No pages yet.{% if can_edit %} Start with a page called <a href="{{ url_for('wiki_new', group_id=group._id, title='Home') }}">Home</a>; it shows at the top of the wiki.{% endif %}{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

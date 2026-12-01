@@ -71,7 +71,7 @@
             <video data-lazy-src="{{ url_for('render_image', userid=current_user._id, imageuid=i.name) }}#t=0.1" preload="none" muted></video>
             <span class="kind material-symbols-outlined">movie</span>
             {% else %}
-            <img src="{{ url_for('render_image', userid=current_user._id, imageuid=i.name) }}" alt="" loading="lazy">
+            <img src="{{ url_for('thumb_gallery', userid=current_user._id, name=i.name) }}" alt="" loading="lazy">
             {% endif %}
             {% if i.albums %}<span class="in-albums">{{ i.albums|length }} album{{ 's' if i.albums|length != 1 }}</span>{% endif %}
           </label>

@@ -36,3 +36,9 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => watch());
     else watch();
 })();
+
+// Show times stored as UTC (scheduled posts) in the reader's own timezone.
+document.querySelectorAll('time.local-time').forEach(t => {
+  const d = new Date(t.getAttribute('datetime'));
+  if (!isNaN(d)) t.textContent = d.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'});
+});

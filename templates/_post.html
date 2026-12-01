@@ -1,17 +1,32 @@
 <div class="card post-card mx-auto mb-4" data-post-id="{{ post._id }}" style="animation-delay: {{ [loop.index0 if loop is defined else 0, 8]|min * 60 }}ms">
   <div class="card-body p-4">
 
-    <h2 class="card-title h3 mb-1"><a href="{{ url_for('post_view', post_id=post._id) }}">{{ post.title }}</a></h2>
+    {% set muted = mute_hit(post) %}
+    <h2 class="card-title h3 mb-1"><a href="{{ url_for('post_view', post_id=post._id) }}">{% if muted %}Hidden post{% else %}{{ post.title }}{% endif %}</a></h2>
     {% set author_user = User.get_by_id(post.user_id) if post.user_id and not post.username else None %}
     {% set author = post.username or (author_user.username if author_user else '') %}
     <p class="card-subtitle mb-3 text-body-secondary">
       by <a href="/{{ author }}" class="fw-semibold text-decoration-none">{{ author }}</a>{% set badge = user_badge(post.user_id) %}{% include "_badge.html" %}
     </p>
 
+    {% if post.scheduled_for %}<p class="small mb-3"><span class="material-symbols-outlined fs-6 align-middle">schedule</span> Scheduled for <time class="local-time" datetime="{{ post.scheduled_for|epoch_iso }}">{{ post.scheduled_for|epoch_iso }}</time></p>{% endif %}
+    {% set body %}
+    {% if muted %}<h3 class="h5 mb-2">{{ post.title }}</h3>{% endif %}
     <div class="card-text mb-4 post-content-wrapper">
       {{ post | post_html | safe }}
     </div>
     {% if post.quote_of %}{% with q = quoted_post(post.quote_of) %}{% include "_quote.html" %}{% endwith %}{% endif %}
+    {% endset %}
+    {% if muted or post.cw %}
+    <details class="cw-box mb-4">
+      <summary>
+        <span class="material-symbols-outlined fs-5">{{ 'visibility_off' if muted else 'warning' }}</span>
+        <span class="flex-grow-1">{% if muted %}Mentions “{{ muted }}”, a word you muted{% if post.cw %} · {{ post.cw }}{% endif %}{% else %}{{ post.cw }}{% endif %}</span>
+        <span class="cw-show">Show</span>
+      </summary>
+      <div class="pt-3">{{ body }}</div>
+    </details>
+    {% else %}{{ body }}{% endif %}
 
     {% if post.poll %}
     <div class="poll-wrapper mb-4 p-3 bg-body-tertiary rounded-4" id="poll-{{ post._id }}">

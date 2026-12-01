@@ -60,6 +60,35 @@
 
                     <hr class="my-4">
 
+                    {% set me = my_record() %}
+                    <div id="mute">
+                        <h6 class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-5">visibility_off</span>Muted words</h6>
+                        <p class="small text-body-secondary mb-2">Posts that use these words are folded away, with a button to show them anyway. One word or phrase per line.</p>
+                        <form action="{{ url_for('mute_save') }}" method="POST">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <textarea class="form-control mb-2" name="words" rows="3" placeholder="spoilers&#10;election">{{ (me.muted_words or [])|join('\n') }}</textarea>
+                            <button class="btn btn-outline-dark w-100 rounded-pill">Save muted words</button>
+                        </form>
+                    </div>
+
+                    <hr class="my-4">
+
+                    <div id="digest">
+                        <h6 class="d-flex align-items-center gap-1"><span class="material-symbols-outlined fs-5">mark_email_unread</span>Weekly digest</h6>
+                        <p class="small text-body-secondary mb-2">
+                            {% if me.digest %}On. Once a week we email you challenges and replies to your posts, the best posts from people you follow, and what's new in your communities.
+                            {% else %}A weekly email with challenges and replies to your posts, the best posts from people you follow, and what's new in your communities. Skipped when nothing happened.{% endif %}
+                        </p>
+                        <form action="{{ url_for('digest_toggle') }}" method="POST" class="d-flex gap-2">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="on" value="{{ '0' if me.digest else '1' }}">
+                            <button class="btn btn-outline-dark flex-grow-1 rounded-pill">{{ 'Turn off' if me.digest else 'Turn on' }}</button>
+                            <a href="{{ url_for('digest_preview') }}" target="_blank" class="btn btn-outline-dark rounded-pill">Preview</a>
+                        </form>
+                    </div>
+
+                    <hr class="my-4">
+
                     <div class="mt-4">
                         <h6>Git Access Token</h6>
                         <div class="input-group mb-3">
@@ -87,8 +116,16 @@
 
                     <hr class="my-4">
 
-                    <div class="mb-4">
+                    <div class="mb-4" id="data">
                         <h6>Privacy & Data</h6>
+                        <form action="{{ url_for('data_zip') }}" method="POST">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button class="btn btn-dark w-100 mb-2 rounded-pill">
+                                <span class="material-symbols-outlined align-middle me-2">download</span>
+                                Download my data
+                            </button>
+                        </form>
+                        <small class="text-muted d-block text-center mb-3">A zip with your posts and journal as Markdown, your photos, videos and files, and everything else as JSON.</small>
                         <form action="{{ url_for('export_data') }}" method="POST">
                             <button class="btn btn-outline-dark w-100 mb-2 rounded-pill">
                                 <span class="material-symbols-outlined align-middle me-2">forward_to_inbox</span>
@@ -96,6 +133,9 @@
                             </button>
                         </form>
                         <small class="text-muted d-block text-center">We'll email a JSON file to {{ current_user.email }}. Once every 30 days.</small>
+                        {% if current_user._id != TEAM_ID %}
+                        <a href="{{ url_for('account_delete') }}" class="btn btn-outline-danger w-100 rounded-pill mt-3">Delete my account</a>
+                        {% endif %}
                     </div>
 
                     <hr class="my-4">

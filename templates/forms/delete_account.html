@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container pb-5">
+  <div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+      <div class="card">
+        <div class="card-body p-4">
+          <h2 class="text-center mb-2">Delete your account</h2>
+          <p class="text-body-secondary small mb-3">This can't be undone. It removes your profile and everything you made here:</p>
+          <ul class="small mb-3">
+            <li>your posts, comments, journal, gallery, stories and shared files</li>
+            <li>your messages, in both directions, and your community chat messages</li>
+            <li>your repositories and git access</li>
+          </ul>
+          <p class="small text-body-secondary mb-3">If someone replied to one of your comments, the comment stays as "[deleted]" so their reply still makes sense.
+            Edits you made to community wiki pages stay in the page.</p>
+          {% if owned %}
+          <div class="alert alert-warning small">
+            You own {{ owned|length }} {{ 'community' if owned|length == 1 else 'communities' }}:
+            {% for c in owned %}<strong>{{ c.name }}</strong>{{ ', ' if not loop.last }}{% endfor %}.
+            Each one goes to its next moderator, or its next member if it has no moderators. A community with nobody else in it is deleted.
+          </div>
+          {% endif %}
+          <p class="small mb-4">Want a copy first?
+            <a href="{{ url_for('settings') }}#data">Download your data</a> before you go.</p>
+
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="form-label" for="confirm">Type <strong>{{ current_user.username }}</strong> to confirm</label>
+            <input class="form-control mb-3" id="confirm" name="confirm" autocomplete="off" required>
+            <label class="form-label" for="password">Password</label>
+            <input class="form-control mb-3" id="password" type="password" name="password" autocomplete="current-password" required>
+            {% if twofa_on %}
+            <label class="form-label" for="code">Two-factor code</label>
+            <input class="form-control mb-3" id="code" name="code" autocomplete="one-time-code" maxlength="20" required>
+            {% endif %}
+            <button class="btn btn-danger rounded-pill w-100">Delete my account for good</button>
+          </form>
+          <p class="text-center small mt-3 mb-0"><a href="{{ url_for('settings') }}">Keep my account</a></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

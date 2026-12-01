@@ -35,6 +35,9 @@ def format_timestamp(ts):
         return ts.strftime('%b %d, %Y - %H:%M')
     return str(ts)
 
+POST_IMAGE = re.compile(r"^/image/posts/([^/]+)/([^/?#]+)$")
+
+
 @app.template_filter('post_html')
 def post_html(post):
     content = ""
@@ -42,17 +45,25 @@ def post_html(post):
     if isinstance(post, dict):
         content = post.get('content', '')
         media_files = post.get('images', [])
+        alts = post.get('alts') or {}
     else:
         content = post.content
         media_files = post.images
+        alts = getattr(post, 'alts', None) or {}
 
     content = str(md.render_stored(content))
     for i, media_url in enumerate(media_files or []):
         url = html.escape(media_url)
+        alt = html.escape(alts.get(media_url) or "")
+        small = html.escape(POST_IMAGE.sub(r"/thumb/posts/\1/\2", media_url))
         if media_url.lower().endswith(('.mp4', '.webm', '.mov', '.m4v')):
-            media_tag = f'<video src="{url}" class="img-fluid rounded mb-2" controls></video>'
+            label = (f' aria-label="{alt}"' if alt else "") + (f' poster="{small}"' if small != url else "")
+            media_tag = f'<video src="{url}" preload="none" class="img-fluid rounded mb-2" controls{label}></video>'
+        elif media_url.lower().endswith('.gif') or small == url:
+            media_tag = f'<img src="{url}" class="img-fluid rounded mb-2" alt="{alt}" loading="lazy">'
         else:
-            media_tag = f'<img src="{url}" class="img-fluid rounded mb-2" alt="">'
+            media_tag = (f'<a href="{url}" target="_blank" rel="noopener" class="d-block">'
+                         f'<img src="{small}" class="img-fluid rounded mb-2" alt="{alt}" loading="lazy"></a>')
         placeholder = f"[image{i+1}]"
         if placeholder in content:
             content = content.replace(placeholder, media_tag)
@@ -626,6 +637,15 @@ def post_problem(title, content, replacing=0):
     return None
 
 
+def clean_cw(text):
+    text = " ".join((text or "").split())[:80]
+    return filter_profanity(text) if text else None
+
+
+def alt_texts(urls, texts):
+    return {u: " ".join(t.split())[:300] for u, t in zip(urls, texts) if t and t.strip()}
+
+
 def _post_dir(user_id):
     return os.path.join(IMAGED, 'users', user_id, "posts")
 
@@ -658,6 +678,7 @@ def delete_images(user_id, urls):
         path = os.path.join(_post_dir(user_id), name)
         if name and os.path.isfile(path):
             os.remove(path)
+            thumbs.forget("posts", user_id, [name])
 
 
 @app.route("/upload/post", methods=['GET', 'POST'])
@@ -691,9 +712,14 @@ def create_post():
         content = filter_profanity(content)
         title = filter_profanity(title)
 
+        when, problem = schedule.parse_when(form.publish_at.data, request.form.get("tz"))
+        if problem:
+            delete_images(current_user._id, image_urls)
+            flash(problem, "warning")
+            return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
         if len(content) in range(POST_MIN, POST_MAX+1):
             visibility = form.visibility.data
-            is_draft = form.is_draft.data
+            is_draft = form.is_draft.data or bool(when)
             post_to = form.post_to.data
             if post_to != 'account' and post_to not in dict(group_choices):
                 flash("You can't post in that community.", "danger")
@@ -724,7 +750,10 @@ def create_post():
                 "is_draft": is_draft,
                 "group_id": post_to if post_to != 'account' else None,
                 "confidence": sure(form.confidence.data),
-                "quote_of": quote["_id"] if quote else None
+                "quote_of": quote["_id"] if quote else None,
+                "cw": clean_cw(form.cw.data),
+                "alts": alt_texts(image_urls, request.form.getlist("alt_new")),
+                "scheduled_for": when,
             }
             try:
                 res = db.postdb.insert_one(new_post_data)
@@ -738,16 +767,13 @@ def create_post():
                 flash(f"Database error: {e}", "danger")
                 return render_template('forms/edit_post.html', form=form, p=p, quote=quote)
 
-            hashtags = re.findall(r'#(\w+)', content)
-            for h in set(hashtags):
-                db.hashtagsdb.update_one({"name": h.lower()}, {"$addToSet": {"posts": new_post._id}, "$inc": {"count": 1}}, upsert=True)
-
-            mentions = re.findall(r'@(\w+)', content)
-            for m in set(mentions):
-                target_user = User.get_by_username(m)
-                if target_user:
-                    Notification.create(target_user._id, 'mention', current_user._id, post_id=new_post._id)
-            flash('Your post has been created!', 'success')
+            if when:
+                flash("Your post is scheduled. It's in your drafts until then.", 'success')
+            elif is_draft:
+                flash('Saved as a draft.', 'success')
+            else:
+                schedule.announce(new_post.json())
+                flash('Your post has been created!', 'success')
             return redirect('/me')
     elif request.method == 'POST':
         print(form.errors)
@@ -1696,26 +1722,7 @@ def export_data():
         flash(f"You can request your data once every {EXPORT_DAYS} days. Next possible on {next_on}.", "warning")
         return redirect(url_for('settings'))
 
-    me = current_user._id
-    profile = {k: v for k, v in current_user.json().items() if k not in ("password", "git_token")}
-    strip = lambda docs: [{k: v for k, v in d.items() if k != "__v"} for d in docs]
-    user_data = {
-        "exported_at": dt.now(),
-        "profile": profile,
-        "posts": strip(db.postdb.find({"user_id": me})),
-        "comments": strip(db.commentdb.find({"user_id": me})),
-        "messages_sent": strip(db.messagesdb.find({"sender": me})),
-        "messages_received": strip(db.messagesdb.find({"receiver": me})),
-        "community_messages": strip(db.groupmsgs.find({"user_id": me})),
-        "communities": [{"_id": g["_id"], "name": g.get("name"), "owner": g.get("owner_id") == me}
-                        for g in db.groupsdb.find({"members": me})],
-        "repositories": strip(db.reposdb.find({"owner": me})),
-        "shared_files": [{k: v for k, v in f.items() if k not in ("password_hash", "__v")}
-                         for f in db.filesdb.find({"user_id": me})],
-        "gallery": [i["name"] for i in sum(gallery_media(me), [])],
-        "albums": strip(db.albumsdb.find({"user_id": me})),
-        "bookmarks": current_user.json().get("bookmarks", []),
-    }
+    user_data = account.collect(current_user._id)
     payload = json.dumps(user_data, default=str, indent=2).encode("utf-8")
     filename = f"thought-data-{current_user.username}-{dt.now():%Y-%m-%d}.json"
 
@@ -2044,12 +2051,16 @@ def edit_post(post_id):
         form.is_draft.data = post.is_draft
         form.post_to.data = post_data.get('group_id') or 'account'
         form.confidence.data = post_data.get('confidence')
+        form.cw.data = post_data.get('cw') or ""
 
     if form.validate_on_submit():
         title, content = form.title.data, form.content.data
         problem = post_problem(title, content, replacing=len(f"{post.title or ''}{post.content or ''}".encode()))
         if not problem and not (POST_MIN <= len(content) <= POST_MAX):
             problem = f"Posts need between {POST_MIN} and {POST_MAX} characters."
+        when = None
+        if not problem:
+            when, problem = schedule.parse_when(form.publish_at.data, request.form.get("tz"))
         if not problem:
             remove = set(request.form.getlist("remove_images")) & set(images)
             added, problem = save_images(request.files.getlist("images"))
@@ -2060,14 +2071,26 @@ def edit_post(post_id):
         confidence = sure(form.confidence.data)
         old_confidence = post_data.get("confidence")
         changed = (title, content, new_images, confidence) != (post.title, post.content, images, old_confidence)
+        alts = {u: a for u, a in (post_data.get("alts") or {}).items() if u in new_images}
+        for i, u in enumerate(images):
+            if f"alt-{i}" in request.form:
+                alts.pop(u, None)
+                alts.update(alt_texts([u], [request.form[f"alt-{i}"]]))
+        alts.update(alt_texts(added, request.form.getlist("alt_new")))
+        is_draft = form.is_draft.data or bool(when)
+        going_live = post.is_draft and not is_draft
         update = {"$set": {"title": title, "content": content, "images": new_images, "confidence": confidence,
-                           "visibility": form.visibility.data, "is_draft": form.is_draft.data,
+                           "cw": clean_cw(form.cw.data), "alts": alts, "scheduled_for": when,
+                           "visibility": form.visibility.data, "is_draft": is_draft,
+                           **({"timestamp": dt.now().strftime('%Y-%m-%d %H:%M:%S')} if going_live else {}),
                            "group_id": form.post_to.data if form.post_to.data != 'account' else None,
                            **({"edited_at": dt.now()} if changed else {})}}
         if changed:
             update["$addToSet"] = {"edit_history": {"title": post.title, "content": post.content, "images": images,
                                                     "confidence": old_confidence, "timestamp": dt.now()}}
         db.postdb.update_one({"_id": post_id}, update)
+        if going_live:
+            schedule.announce(db.postdb.find_one({"_id": post_id}))
         delete_images(current_user._id, remove)
         text_written(current_user._id, title, content, replacing=len(f"{post.title or ''}{post.content or ''}".encode()))
         auto_flag('post', post_id, current_user._id, f"{title}\n{content}", url_for('post_view', post_id=post_id))
@@ -2088,7 +2111,7 @@ from thought.gallery import (media_with_albums, user_albums, album_from_form, ad
 from thought import uploads
 from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
 from thought.profanity import screen
-from thought import journal, issues, site, twofa, feeds, push
+from thought import journal, issues, site, twofa, feeds, push, thumbs, schedule, account, wiki, digest
 
 
 def _fix_timestamps():

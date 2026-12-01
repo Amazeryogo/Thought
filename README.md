@@ -59,7 +59,22 @@ Turn it on in Settings with any authenticator app (scan the QR code). Signing in
 Accounts with the **Run the server** privilege (the moderation team account has it) get a **Server** page:
 * **Health:** disk space, memory, CPU temperature, load, process memory and how much each kind of data takes up.
 * **Backups:** a backup every night at `BACKUP_HOUR` (default 3), keeping the last `BACKUP_KEEP` (default 7) in `BACKUP_PATH` (default `backups/`). Photos and files that didn't change are shared between backups, so each one only adds what's new. You can back up now, download the database as a zip, or restore a backup; restoring saves the current data as a backup first. `BACKUPS=0` turns the nightly backup off.
+* **Second copy:** set `OFFSITE_PATH` to a folder on another disk (a USB drive or a mounted network share; see the commented volume in `docker-compose.yml`) and every backup is copied there too, keeping the last `OFFSITE_KEEP` (default 14).
+* **Alerts:** the server emails accounts with this privilege (or `ALERT_EMAIL`, comma-separated) when a backup fails or is more than 30 hours old, the second copy fails, a disk passes `ALERT_DISK_PERCENT` (default 90), or the processor reaches `ALERT_TEMP_C` (default 80). Each problem is emailed at most every 12 hours. The same problems show at the top of the Server page.
 * **Sign-ups:** open, invite-only (make invite links with a number of uses and an expiry), approval (an admin approves each new account), or closed. `SIGNUP_MODE` sets the starting mode.
+
+### 14) Posting
+* Photos get a short description (alt text) for screen readers, and feeds load small copies (made with `ffmpeg`, `THUMB_WIDTH` default 960) with the full photo a click away. Videos get a still frame as their cover.
+* A content warning folds a post behind a "Show" button. Muted words (Settings) fold away other people's posts that use them.
+* Posts can be scheduled up to a year ahead; they wait in your drafts until then.
+
+### 15) Community wikis
+Every community has a wiki. Members link pages with `[[Page title]]` (or `[[Page title|other words]]`), each page lists what links to it, and every edit is kept: see the history, compare versions, and restore an old one. A page called **Home** shows at the top. Owners can take "Edit wiki" away from members on the Manage page; moderators can delete pages.
+
+### 16) Your account
+* **Download my data** gives a zip of your posts and journal as Markdown, your photos, videos and files, and everything else as JSON.
+* **Delete my account** removes everything you made. Communities you own pass to their next moderator or member. Comments that have replies stay as "[deleted]".
+* **Weekly digest:** an opt-in email with challenges and replies to your posts, the best posts from people you follow, and what's new in your communities. It goes out on `DIGEST_DAY` (default `mon`) after `DIGEST_HOUR` (default 8). Links in it use `PUBLIC_URL`, or else the address an admin last opened the Server page at.
 
 Journal notes also resurface on the Journal page: notes from this day in earlier years, an old note to revisit, and notes that aren't linked to anything yet.
 
@@ -67,7 +82,7 @@ Journal notes also resurface on the Journal page: notes from this day in earlier
 Password resets and "email me my data" need SMTP settings: `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_DEFAULT_SENDER` (and `MAIL_USE_SSL=true` for port 465). Set `PUBLIC_URL` so emailed links use your public address. Without mail settings, reset links are written to the server log.
 
 ### Running it
-Thought needs only Python 3.11+, Flask and gunicorn (`pip install -r requirements.txt`), plus `git` for repositories. `ffmpeg` is optional (video avatars).
+Thought needs only Python 3.11+, Flask and gunicorn (`pip install -r requirements.txt`), plus `git` for repositories. `ffmpeg` is optional (video avatars, and the small copies of photos; without it feeds load the full photos).
 
 The database is a small server written in C (`native/thoughtdb.c`); hot paths in the app (Markdown, search, database encoding) use a C extension (`native/_fast.c`). Docker builds both. `run.sh` builds them with `gcc`, which is required; without it the app code falls back to plain Python, but the database needs the C build.
 

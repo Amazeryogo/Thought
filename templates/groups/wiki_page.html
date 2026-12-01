@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+  <div class="card">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap align-items-start gap-2 mb-1">
+        <h1 class="h3 mb-0 me-auto">{{ page.title }}</h1>
+        {% if can_edit %}<a href="{{ url_for('wiki_edit', group_id=group._id, page_id=page._id) }}" class="btn btn-sm btn-outline-dark rounded-pill">Edit</a>{% endif %}
+        <a href="{{ url_for('wiki_history', group_id=group._id, page_id=page._id) }}" class="btn btn-sm btn-outline-dark rounded-pill">History</a>
+        {% if 'moderate' in my_perms %}
+        <form action="{{ url_for('wiki_delete', group_id=group._id, page_id=page._id) }}" method="POST" onsubmit="return confirm('Delete this page and its history?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-danger rounded-pill">Delete</button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="small text-body-secondary mb-4">Last edited by {{ editor }} · {{ page.updated|format_timestamp }}{% if page.note %} · {{ page.note }}{% endif %}</div>
+      <div class="markdown-body wiki-body">{{ html }}</div>
+    </div>
+  </div>
+
+  <div class="card my-4">
+    <h2 class="card-header h6 py-3 mb-0">Linked from {{ backlinks|length }} page{{ 's' if backlinks|length != 1 }}</h2>
+    {% if backlinks %}
+    <div class="list-group list-group-flush">
+      {% for b in backlinks %}
+      <a href="{{ url_for('wiki_page', group_id=group._id, page_id=b._id) }}" class="list-group-item list-group-item-action">{{ b.title }}</a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card-body small text-body-secondary">No other page links here yet. Write <code>[[{{ page.title }}]]</code> in another page.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

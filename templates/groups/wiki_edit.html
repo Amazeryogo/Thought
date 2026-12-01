@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+  <h1 class="h3 mb-3">{{ 'New page' if new else 'Edit ' ~ page.title }}</h1>
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if page._id %}<input type="hidden" name="base" value="{{ page.updated.isoformat() }}">{% endif %}
+    <div class="mb-3">
+      <label class="form-label" for="title">Title</label>
+      <input class="form-control" id="title" name="title" value="{{ page.title }}" maxlength="120" required {{ 'autofocus' if new }}>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="body">Page</label>
+      <textarea class="form-control font-monospace" id="body" name="body" rows="18" maxlength="60000">{{ page.body }}</textarea>
+      <div class="form-text">Markdown works. Link another page with <code>[[Its title]]</code>, or <code>[[Its title|other words]]</code>. A link to a page that doesn't exist yet lets people create it. Every edit is kept in the page's history.</div>
+    </div>
+    {% if mine is defined %}
+    <div class="mb-3">
+      <label class="form-label" for="mine">Your version</label>
+      <textarea class="form-control font-monospace" id="mine" rows="10" readonly>{{ mine }}</textarea>
+    </div>
+    {% endif %}
+    <div class="d-flex gap-2">
+      <button class="btn btn-dark rounded-pill px-4">Save</button>
+      <a href="{{ url_for('wiki_page', group_id=group._id, page_id=page._id) if page._id else url_for('wiki_index', group_id=group._id) }}" class="btn btn-outline-dark rounded-pill px-4">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

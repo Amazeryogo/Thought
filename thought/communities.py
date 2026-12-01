@@ -150,7 +150,7 @@ def create_group():
                 "_id": gid, "name": name, "description": filter_profanity(desc), "owner_id": current_user._id,
                 "members": [current_user._id], "mods": [], "join_requests": [], "invites": [],
                 "visibility": visibility, "allow_requests": bool(request.form.get("allow_requests")),
-                "member_perms": list(DEFAULT_MEMBER_PERMS), "roles": {},
+                "member_perms": list(DEFAULT_MEMBER_PERMS), "roles": {}, "wiki_ready": True,
                 "invite_token": secrets.token_urlsafe(9), "timestamp": datetime.now(),
             })
             flash(f"Created {name}.", "success")
@@ -402,6 +402,7 @@ def group_delete(group_id):
     db.postdb.delete_many({"group_id": group_id})
     db.groupmsgs.delete_many({"group_id": group_id})
     db.groupfiles.delete_many({"group_id": group_id})
+    db.wikidb.delete_many({"group_id": group_id})
     import shutil
     shutil.rmtree(_files_dir(group_id), ignore_errors=True)
     db.groupsdb.delete_one({"_id": group_id})

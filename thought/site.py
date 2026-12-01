@@ -6,6 +6,7 @@ import re
 import secrets
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -32,6 +33,13 @@ BACKUP_KEEP = max(1, int(os.environ.get("BACKUP_KEEP", "7")))
 BACKUP_HOUR = int(os.environ.get("BACKUP_HOUR", "3")) % 24
 BACKUPS_ON = os.environ.get("BACKUPS", "1").lower() not in ("0", "false", "off", "no")
 DB_DIR = os.path.abspath(os.environ.get("DB_PATH", "DB"))
+OFFSITE_DIR = os.path.abspath(os.environ["OFFSITE_PATH"]) if os.environ.get("OFFSITE_PATH", "").strip() else None
+OFFSITE_KEEP = max(1, int(os.environ.get("OFFSITE_KEEP", "14")))
+ALERT_EMAILS = [e.strip() for e in os.environ.get("ALERT_EMAIL", "").split(",") if e.strip()]
+ALERT_DISK_PCT = int(os.environ.get("ALERT_DISK_PERCENT", "90"))
+ALERT_TEMP = float(os.environ.get("ALERT_TEMP_C", "80"))
+ALERT_EVERY = 12 * 3600
+SKIP_DIRS = (".uploads", ".thumbs")
 NAME = re.compile(r"^\d{8}-\d{6}(-[a-z-]+)?$")
 
 
@@ -45,7 +53,7 @@ def sources():
 def site():
     doc = db.sitedb.find_one({"_id": "site"}) or {}
     mode = doc.get("signup") or os.environ.get("SIGNUP_MODE", "open")
-    return {"signup": mode if mode in SIGNUP_MODES else "open"}
+    return {"signup": mode if mode in SIGNUP_MODES else "open", "base_url": doc.get("base_url")}
 
 
 def set_site(**changes):
@@ -93,11 +101,12 @@ def _size(path):
     return total
 
 
-def backups():
+def backups(folder=None):
+    folder = folder or BACKUP_DIR
     out = []
-    if os.path.isdir(BACKUP_DIR):
-        for name in sorted(os.listdir(BACKUP_DIR), reverse=True):
-            path = os.path.join(BACKUP_DIR, name)
+    if os.path.isdir(folder):
+        for name in sorted(os.listdir(folder), reverse=True):
+            path = os.path.join(folder, name)
             if NAME.match(name) and os.path.isdir(path):
                 try:
                     info = json.load(open(os.path.join(path, "info.json")))
@@ -118,7 +127,7 @@ def _state(**changes):
 def _mirror(src, dst, prev):
     files = linked = 0
     for root, dirs, names in os.walk(src):
-        dirs[:] = [d for d in dirs if d != ".uploads"]
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         rel = os.path.relpath(root, src)
         os.makedirs(os.path.join(dst, rel), exist_ok=True)
         for n in names:
@@ -165,7 +174,12 @@ def make_backup(label="auto", lock=None, protect=()):
     if not lock:
         return None, "Another backup or restore is running."
     started = datetime.now()
-    name = started.strftime("%Y%m%d-%H%M%S") + ("" if label == "auto" else f"-{label}")
+    stamp = started
+    while True:
+        name = stamp.strftime("%Y%m%d-%H%M%S") + ("" if label == "auto" else f"-{label}")
+        if not any(b["name"][:15] == name[:15] for b in backups()):
+            break
+        stamp += timedelta(seconds=1)
     work = os.path.join(BACKUP_DIR, name + ".partial")
     try:
         free = shutil.disk_usage(BACKUP_DIR).free
@@ -193,6 +207,7 @@ def make_backup(label="auto", lock=None, protect=()):
         for old in [b for b in backups() if b["name"] not in protect][BACKUP_KEEP:]:
             shutil.rmtree(old["path"], ignore_errors=True)
         _state(running=False, last_ok=datetime.now(), last_name=name, last_error=None)
+        copy_offsite(name)
         return name, None
     except Exception as e:
         shutil.rmtree(work, ignore_errors=True)
@@ -202,6 +217,31 @@ def make_backup(label="auto", lock=None, protect=()):
     finally:
         if own:
             lock.close()
+
+
+def copy_offsite(name):
+    """Copy one backup to the second disk. Unchanged files are hard-linked to the copy before, like on the first disk."""
+    if not OFFSITE_DIR:
+        return None
+    work = os.path.join(OFFSITE_DIR, name + ".partial")
+    try:
+        if not os.path.isdir(OFFSITE_DIR):
+            raise RuntimeError(f"{OFFSITE_DIR} isn't there. Is the drive plugged in and mounted?")
+        if os.path.isdir(os.path.join(OFFSITE_DIR, name)):
+            return None
+        prev = next((b["path"] for b in backups(OFFSITE_DIR)), None)
+        shutil.rmtree(work, ignore_errors=True)
+        _mirror(os.path.join(BACKUP_DIR, name), work, prev)
+        os.rename(work, os.path.join(OFFSITE_DIR, name))
+        for old in backups(OFFSITE_DIR)[OFFSITE_KEEP:]:
+            shutil.rmtree(old["path"], ignore_errors=True)
+        _state(offsite_ok=datetime.now(), offsite_name=name, offsite_error=None)
+        return None
+    except Exception as e:
+        shutil.rmtree(work, ignore_errors=True)
+        _state(offsite_error=f"{datetime.now():%Y-%m-%d %H:%M}: {e}")
+        print(f"[backup] copy to {OFFSITE_DIR} failed: {e}", file=sys.stderr, flush=True)
+        return str(e)
 
 
 def _sync(src, dst):
@@ -284,6 +324,28 @@ if BACKUPS_ON:
     threading.Thread(target=_scheduler, daemon=True, name="backups").start()
 
 
+def run_every(name, seconds, fn, delay=30):
+    """Run fn every few seconds in one worker at a time; the others skip while it holds the lock."""
+    path = os.path.join(tempfile.gettempdir(), f"thought-{name}.lock")
+
+    def loop():
+        time.sleep(delay)
+        while True:
+            with open(path, "w") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    f = None
+                if f:
+                    try:
+                        fn()
+                    except Exception as e:
+                        print(f"[{name}] {e}", file=sys.stderr, flush=True)
+            time.sleep(seconds)
+
+    threading.Thread(target=loop, daemon=True, name=name).start()
+
+
 def _read(path, default=None):
     try:
         with open(path) as f:
@@ -341,9 +403,10 @@ def _folder_sizes():
     return _sizes["data"], _sizes["at"]
 
 
-def health():
+def _disks():
     disks, seen = [], set()
-    for label, path in [("Data", DB_DIR), *sources().items(), ("Backups", BACKUP_DIR)]:
+    places = [("Data", DB_DIR), *sources().items(), ("Backups", BACKUP_DIR)] + ([("Second copy", OFFSITE_DIR)] if OFFSITE_DIR else [])
+    for label, path in places:
         if not os.path.exists(path):
             continue
         dev = os.stat(path).st_dev
@@ -352,6 +415,66 @@ def health():
         seen.add(dev)
         u = shutil.disk_usage(path)
         disks.append({"label": label, "total": u.total, "free": u.free, "used": u.used})
+    return disks
+
+
+def problems():
+    """What an admin should hear about, keyed so each kind of problem is only emailed now and then."""
+    out, st = {}, _state()
+    if st.get("last_error"):
+        out["backup"] = f"The last backup failed. {st['last_error']}"
+    if BACKUPS_ON:
+        last = next((b for b in backups() if b.get("label") == "auto"), None)
+        if last:
+            hours = (datetime.now() - datetime.strptime(last["name"][:15], "%Y%m%d-%H%M%S")).total_seconds() / 3600
+            if hours > 30:
+                out["backup_late"] = f"There hasn't been a nightly backup for {int(hours)} hours."
+    if OFFSITE_DIR and st.get("offsite_error"):
+        out["offsite"] = f"Copying the backup to the second disk failed. {st['offsite_error']}"
+    if OFFSITE_DIR and os.path.isdir(OFFSITE_DIR) and os.stat(OFFSITE_DIR).st_dev == os.stat(DB_DIR).st_dev:
+        out["offsite_same"] = f"{OFFSITE_DIR} is on the same disk as the data, so it won't help if that disk fails."
+    for d in _disks():
+        pct = d["used"] * 100 / d["total"] if d["total"] else 0
+        if pct >= ALERT_DISK_PCT or d["free"] < 512 * 1024 * 1024:
+            out[f"disk:{d['label']}"] = f"The {d['label'].lower()} disk is {pct:.0f}% full ({d['free'] / 1e9:.1f} GB free)."
+    t = _temp()
+    if t is not None and t >= ALERT_TEMP:
+        out["temp"] = f"The processor is at {t:.0f}°C."
+    return out
+
+
+def alert_emails():
+    if ALERT_EMAILS:
+        return ALERT_EMAILS
+    from thought.moderation import user_permissions
+    return [u["email"] for u in db.userdb.find({}) if u.get("email") and "run_server" in user_permissions(u)]
+
+
+def check_alerts():
+    now = time.time()
+    found = problems()
+    doc = db.sitedb.find_one({"_id": "alerts"}) or {}
+    sent = {k: v for k, v in (doc.get("sent") or {}).items() if k in found}
+    due = {k: m for k, m in found.items() if now - sent.get(k, 0) > ALERT_EVERY}
+    if due and app.config["MAIL_CONFIGURED"]:
+        to = alert_emails()
+        if to:
+            where = app.config["PUBLIC_URL"] or site().get("base_url") or ""
+            body = ("Your Thought server needs a look:\n\n" + "\n".join(f"- {m}" for m in due.values()) +
+                    (f"\n\nServer page: {where}/admin/server" if where else "") +
+                    "\n\nYou'll hear again in 12 hours if it's still happening.\n")
+            try:
+                mailer.send(mailer.build(to, "Thought server: " + next(iter(due.values()))[:60], body))
+                sent.update({k: now for k in due})
+            except Exception as e:
+                print(f"[alerts] couldn't send: {e}", file=sys.stderr, flush=True)
+    if not db.sitedb.find_one({"_id": "alerts"}):
+        db.sitedb.insert_one({"_id": "alerts"})
+    db.sitedb.update_one({"_id": "alerts"}, {"$set": {"sent": sent, "active": found, "checked": datetime.now()}})
+
+
+def health():
+    disks = _disks()
     up = _read("/proc/uptime")
     sizes, measured = _folder_sizes()
     stats = database.command("stats") or {}
@@ -366,15 +489,22 @@ def health():
     }
 
 
+run_every("alerts", 600, check_alerts, delay=120)
+
+
 @app.route("/admin/server")
 @login_required
 def server():
     _need()
     tab = request.args.get("tab", "health")
     ctx = {"tab": tab, "title": "Server"}
+    here = request.url_root.rstrip("/")
+    if not app.config["PUBLIC_URL"] and site().get("base_url") != here:
+        set_site(base_url=here)
     if tab == "backups":
         ctx.update(items=backups(), state=_state(), keep=BACKUP_KEEP, hour=BACKUP_HOUR, on=BACKUPS_ON,
-                   where=BACKUP_DIR)
+                   where=BACKUP_DIR, offsite=OFFSITE_DIR, offsite_keep=OFFSITE_KEEP,
+                   offsite_items=backups(OFFSITE_DIR) if OFFSITE_DIR else [])
     elif tab == "signups":
         pending = list(db.userdb.find({"pending": True}))
         invites = list(db.invitesdb.find({}).sort("created", DESCENDING).limit(50))
@@ -385,6 +515,7 @@ def server():
                    base=(app.config["PUBLIC_URL"] or request.url_root.rstrip("/")))
     else:
         ctx.update(tab="health", h=health())
+    ctx.update(problems=problems(), alert_to=alert_emails(), mail_on=app.config["MAIL_CONFIGURED"])
     return render_template("admin/server.html", **ctx)
 
 
@@ -400,6 +531,42 @@ def backup_now():
         _audit("backup")
         flash("Backup started. Refresh in a moment to see it.", "success")
     return redirect(url_for("server", tab="backups"))
+
+
+@app.route("/admin/server/offsite", methods=["POST"])
+@login_required
+def offsite_now():
+    check_csrf()
+    _need()
+    latest = next(iter(backups()), None)
+    if not OFFSITE_DIR or not latest:
+        flash("There's nothing to copy yet." if OFFSITE_DIR else "No second disk is set up.", "warning")
+        return redirect(url_for("server", tab="backups"))
+    lock = _lock()
+    if not lock:
+        flash("A backup or restore is running. Try again in a minute.", "warning")
+        return redirect(url_for("server", tab="backups"))
+    try:
+        err = copy_offsite(latest["name"])
+    finally:
+        lock.close()
+    flash(f"Copy failed: {err}" if err else f"Copied {latest['name']} to {OFFSITE_DIR}.", "danger" if err else "success")
+    return redirect(url_for("server", tab="backups"))
+
+
+@app.route("/admin/server/alerts/test", methods=["POST"])
+@login_required
+def alert_test():
+    check_csrf()
+    _need()
+    to = alert_emails()
+    if not app.config["MAIL_CONFIGURED"] or not to:
+        flash("Email isn't set up, or nobody with the Run server privilege has an email address.", "warning")
+    else:
+        mailer.send_in_background(mailer.build(to, "Thought server: test alert",
+                                               "This is a test. Server alerts reach this address.\n"), "alert test")
+        flash(f"Test alert sent to {', '.join(to)}.", "success")
+    return redirect(url_for("server"))
 
 
 def _snap(name):

@@ -39,10 +39,10 @@
     <button type="button" class="gv-tile" data-kind="{{ i.kind }}" data-src="{{ src }}" data-albums="{{ (i.albums or [])|join(' ') }}"
             aria-label="Open {{ 'video' if i.kind == 'video' else 'photo' }}">
       {% if i.kind == 'video' %}
-      <video data-lazy-src="{{ src }}#t=0.1" preload="none" muted playsinline></video>
+      <video data-lazy-src="{{ src }}#t=0.1" poster="{{ url_for('thumb_gallery', userid=owner._id, name=i.name) }}" preload="none" muted playsinline></video>
       <span class="gv-badge material-symbols-outlined">play_arrow</span>
       {% else %}
-      <img src="{{ src }}" alt="" loading="lazy">
+      <img src="{{ url_for('thumb_gallery', userid=owner._id, name=i.name) }}" alt="" loading="lazy">
       {% endif %}
     </button>
     {% endfor %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="wrap">
+  {% include "groups/_header.html" %}
+  <a href="{{ url_for('wiki_history', group_id=group._id, page_id=page._id) }}" class="small text-body-secondary text-decoration-none d-inline-flex align-items-center gap-1 mb-3"><span class="material-symbols-outlined fs-6">arrow_back</span>History of {{ page.title }}</a>
+  <div class="card mb-3">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap align-items-start gap-2 mb-1">
+        <h1 class="h3 mb-0 me-auto">{{ v.title }} <span class="text-body-secondary fw-normal h5">version {{ n + 1 }}</span></h1>
+        {% if can_edit and not latest %}
+        <form action="{{ url_for('wiki_restore', group_id=group._id, page_id=page._id, n=n) }}" method="POST" onsubmit="return confirm('Make this version the current one? The current text stays in the history.')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-dark rounded-pill">Restore this version</button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="small text-body-secondary mb-4">{{ who }} · {{ v.at|format_timestamp }}{% if latest %} · this is the current version{% endif %}</div>
+      <div class="markdown-body wiki-body">{{ html }}</div>
+    </div>
+  </div>
+  <div class="card">
+    <h2 class="card-header h6 py-3 mb-0">Changes from {{ 'version ' ~ n if n else 'nothing' }}</h2>
+    <pre class="card-body wiki-diff small mb-0" style="white-space: pre-wrap;">{{ diff }}</pre>
+  </div>
+</div>
+{% endblock %}

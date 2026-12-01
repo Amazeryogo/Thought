@@ -56,6 +56,7 @@
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'chat' }}" href="{{ url_for('group_chat', group_id=group._id) }}">Chat</a></li>
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'files' }}" href="{{ url_for('group_files', group_id=group._id) }}">Files</a></li>
   {% endif %}
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'wiki' }}" href="{{ url_for('wiki_index', group_id=group._id) }}">Wiki</a></li>
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'members' }}" href="{{ url_for('group_members', group_id=group._id) }}">Members</a></li>
   {% if tab == 'manage' %}<li class="nav-item"><a class="nav-link active" href="#">Manage</a></li>{% endif %}
 </ul>

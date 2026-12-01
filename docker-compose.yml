@@ -22,10 +22,20 @@ services:
       - BACKUPS
       - BACKUP_KEEP
       - BACKUP_HOUR
+      - OFFSITE_PATH
+      - OFFSITE_KEEP
+      - ALERT_EMAIL
+      - ALERT_DISK_PERCENT
+      - ALERT_TEMP_C
+      - DIGEST_DAY
+      - DIGEST_HOUR
     volumes:
       - ./DB:/app/DB
       - ./IMAGES:/app/IMAGES
       - ./repos:/app/repos
       - ./FILES:/app/FILES
       - ./backups:/app/backups
+      # Second copy of every backup on another disk. Mount the drive on the host, uncomment this line
+      # with its path, and set OFFSITE_PATH=/app/offsite (for example in a .env file next to this one).
+      # - /media/usb/thought-backups:/app/offsite
     restart: unless-stopped

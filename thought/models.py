@@ -425,6 +425,9 @@ class Post:
         self.group_id = kwargs.get('group_id')
         self.quote_of = kwargs.get('quote_of')
         self.confidence = kwargs.get('confidence')
+        self.cw = kwargs.get('cw')
+        self.alts = kwargs.get('alts') or {}
+        self.scheduled_for = kwargs.get('scheduled_for')
 
     def json(self):
         return {
@@ -447,7 +450,10 @@ class Post:
             "views": self.views,
             "group_id": self.group_id,
             "quote_of": self.quote_of,
-            "confidence": self.confidence
+            "confidence": self.confidence,
+            "cw": self.cw,
+            "alts": self.alts,
+            "scheduled_for": self.scheduled_for
         }
 
     @classmethod

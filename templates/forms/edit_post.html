@@ -16,8 +16,9 @@
                         </h2>
                     {% endif %}
 
-                    <form method="POST" enctype="multipart/form-data">
+                    <form method="POST" enctype="multipart/form-data" id="post-form">
                         {{ form.hidden_tag() }}
+                        <input type="hidden" name="tz" id="tz">
                         {% import "_forms.html" as wtf %}
                         {{ wtf.render_field(form.title) }}
                         {{ wtf.render_field(form.content) }}
@@ -32,7 +33,12 @@
                             <div class="col-md-6">{{ wtf.render_field(form.post_to) }}</div>
                             <div class="col-md-6">{{ wtf.render_field(form.confidence) }}</div>
                             <div class="col-md-6 pt-md-4 mt-md-2">{{ wtf.render_field(form.is_draft) }}</div>
+                            <div class="col-md-6">{{ wtf.render_field(form.cw) }}</div>
+                            <div class="col-md-6">
+                                {{ wtf.render_field(form.publish_at, data_utc=(post.scheduled_for if post and post.scheduled_for else "")) }}
+                            </div>
                         </div>
+                        <p class="form-text mt-n2 mb-3">A content warning hides the post behind a "Show" button. Pick a time to publish later; the post waits in your drafts.</p>
 
                         <div class="p-3 mb-3 bg-body-tertiary rounded-4">
                             {{ wtf.render_field(form.is_poll) }}
@@ -55,12 +61,19 @@
                                 </label>
                                 {% endfor %}
                             </div>
+                            <div class="mt-2">
+                                {% for url in images %}
+                                <input type="text" class="form-control form-control-sm mb-1" name="alt-{{ loop.index0 }}" maxlength="300"
+                                       value="{{ (post.alts or {}).get(url, '') }}" placeholder="Describe image {{ loop.index }} for people who can't see it">
+                                {% endfor %}
+                            </div>
                         </div>
                         {% endif %}
                         <div class="mb-3">
                             <label class="form-label" for="images">{{ 'Add images' if p == 1 else form.images.label.text }}</label>
                             {{ form.images(class="form-control", multiple=True) }}
-                            <div class="form-text">Images count towards your storage, shared with your files and gallery.</div>
+                            <div id="alt-new" class="mt-2"></div>
+                            <div class="form-text">Images count towards your storage, shared with your files and gallery. Add a short description to each so screen readers can read it out.</div>
                         </div>
 
                         <button type="submit" class="btn btn-dark w-100 mt-3 d-flex align-items-center justify-content-center gap-1 rounded-pill">
@@ -73,6 +86,28 @@
         </div>
     </div>
 </div>
+<script>
+  (function () {
+    document.getElementById('tz').value = new Date().getTimezoneOffset();
+    const when = document.getElementById('publish_at');
+    if (when) {
+      const utc = parseFloat(when.dataset.utc);
+      if (utc && !when.value) {
+        const d = new Date(utc * 1000), pad = n => String(n).padStart(2, '0');
+        when.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+    }
+    const files = document.getElementById('images'), box = document.getElementById('alt-new');
+    files && files.addEventListener('change', () => {
+      box.replaceChildren(...Array.from(files.files).map(f => {
+        const i = document.createElement('input');
+        Object.assign(i, {type: 'text', name: 'alt_new', maxLength: 300, className: 'form-control form-control-sm mb-1',
+                          placeholder: `Describe ${f.name} (optional)`});
+        return i;
+      }));
+    });
+  })();
+</script>
 <style>
   .edit-img { width: 96px; height: 96px; border-radius: .6rem; overflow: hidden; cursor: pointer; }
   .edit-img img, .edit-img video { width: 100%; height: 100%; object-fit: cover; }
