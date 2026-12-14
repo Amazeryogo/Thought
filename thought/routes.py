@@ -11,7 +11,7 @@ from datetime import datetime as dt, timedelta
 from thought.core import app, db, DESCENDING
 from thought.access import can_see_post, visible
 from thought.ideas import quoted, KINDS
-from thought import mailer, md
+from thought import mailer, md, equations
 from markupsafe import Markup
 import html
 from thought.profanity import filter_profanity
@@ -51,7 +51,10 @@ def post_html(post):
         media_files = post.images
         alts = getattr(post, 'alts', None) or {}
 
+    content, eqs = equations.extract(content)
     content = str(md.render_stored(content))
+    if eqs:
+        content = equations.restore(content, eqs)
     for i, media_url in enumerate(media_files or []):
         url = html.escape(media_url)
         alt = html.escape(alts.get(media_url) or "")
@@ -71,6 +74,24 @@ def post_html(post):
             content += "\n" + media_tag
 
     return Markup(re.sub(r'\[image\d+\]', '', content))
+
+
+@app.route("/api/equation/<key>")
+def equation_details(key):
+    spec = equations.spec_for(key)
+    if spec is None:
+        return jsonify(ok=False, error="No such equation."), 404
+    return jsonify(equations.details(spec, equations.result(spec)))
+
+
+@app.route("/equation/<key>.png")
+def equation_plot(key):
+    path = equations.plot_path(key)
+    if not path:
+        abort(404)
+    resp = send_file(path, mimetype="image/png", max_age=86400)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 @app.template_filter('markdown')

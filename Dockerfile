@@ -17,8 +17,12 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt .
+COPY requirements.txt requirements-equations.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+# Lovebomb draws equations in posts. Where its maths libraries can't install (a Pi Zero),
+# Thought still builds and shows equations as plain text.
+RUN pip install --no-cache-dir -r requirements-equations.txt \
+    || echo "Lovebomb didn't install: equations will show as plain text"
 
 COPY . .
 COPY --from=db /src/thoughtdb /usr/local/bin/thoughtdb

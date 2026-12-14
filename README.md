@@ -55,7 +55,20 @@ Turn it on in Settings with any authenticator app (scan the QR code). Signing in
 * Public profiles, public communities and hashtags have Atom feeds (look for the feed icon), plus `/feeds/everyone.atom`.
 * Thought can be installed to a phone's home screen or as a desktop app. It shows an offline page when the server can't be reached, and can send notifications for replies, follows and messages (turn them on per device in Settings). Notifications need HTTPS, e.g. through a Cloudflare Tunnel.
 
-### 13) Running the server
+### 13) Equations
+Write an equation between `$$` in a post, with ranges after a semicolon, and hover it (or tap it) to see its plot and what [Lovebomb](https://github.com/Amazeryogo/Lovebomb) found: minimum, maximum, zeros, poles, derivative and the integral over the range.
+
+```
+$$ f(x) = sin x / x ; x = -10..10 $$
+$$ y = a x^2 - 4 ; x in [-3, 3], a = 2 $$
+$$ f(x, y) = sin x cos y ; -pi <= x <= pi, y = -pi..pi $$
+```
+* A range is `x = a..b`, `x in [a, b]` or `a <= x <= b`; `a = 2` fixes a parameter or a variable. Unset ranges are -5..5 and unset parameters are 1.
+* One variable gives a line plot, two give a contour plot. An equation alone on its line is drawn centred.
+* Install it with `pip install -r requirements-equations.txt` (the Docker image does this). Without it, equations show as plain text.
+* Lovebomb runs in its own process, never in the web server: `EQUATIONS_TIMEOUT` (default 8 seconds) stops a slow equation, `EQUATIONS_MEMORY_MB` (default 1024) caps its memory, and results are kept in `EQUATIONS_PATH` (default `DB/equations`).
+
+### 14) Running the server
 Accounts with the **Run the server** privilege (the moderation team account has it) get a **Server** page:
 * **Health:** disk space, memory, CPU temperature, load, process memory and how much each kind of data takes up.
 * **Backups:** a backup every night at `BACKUP_HOUR` (default 3), keeping the last `BACKUP_KEEP` (default 7) in `BACKUP_PATH` (default `backups/`). Photos and files that didn't change are shared between backups, so each one only adds what's new. You can back up now, download the database as a zip, or restore a backup; restoring saves the current data as a backup first. `BACKUPS=0` turns the nightly backup off.
@@ -64,15 +77,15 @@ Accounts with the **Run the server** privilege (the moderation team account has 
 * **Alerts:** the server emails accounts with this privilege (or `ALERT_EMAIL`, comma-separated) when a backup fails or is more than 30 hours old, the second copy fails, a disk passes `ALERT_DISK_PERCENT` (default 90), or the processor reaches `ALERT_TEMP_C` (default 80). Each problem is emailed at most every 12 hours. The same problems show at the top of the Server page.
 * **Sign-ups:** open, invite-only (make invite links with a number of uses and an expiry), approval (an admin approves each new account), or closed. `SIGNUP_MODE` sets the starting mode.
 
-### 14) Posting
+### 15) Posting
 * Photos get a short description (alt text) for screen readers, and feeds load small copies (made with `ffmpeg`, `THUMB_WIDTH` default 960) with the full photo a click away. Videos get a still frame as their cover.
 * A content warning folds a post behind a "Show" button. Muted words (Settings) fold away other people's posts that use them.
 * Posts can be scheduled up to a year ahead; they wait in your drafts until then.
 
-### 15) Community wikis
+### 16) Community wikis
 Every community has a wiki. Members link pages with `[[Page title]]` (or `[[Page title|other words]]`), each page lists what links to it, and every edit is kept: see the history, compare versions, and restore an old one. A page called **Home** shows at the top. Owners can take "Edit wiki" away from members on the Manage page; moderators can delete pages.
 
-### 16) End-to-end encryption
+### 17) End-to-end encryption
 In Settings → Encryption, each person can set a passphrase that locks their journal and direct messages. The browser seals them before sending, so the server, its database files and its backups only hold scrambled text.
 * The passphrase unlocks a random key; journal notes are sealed with it (AES-256-GCM). Each person also gets an ECDH P-256 key pair, and two people's keys give their conversation its own key. Messages and story replies are sealed when both people have encryption on; otherwise they're plain, and the chat says so.
 * Each browser is unlocked once with the passphrase and stays unlocked until it's locked or signs out. Unlocked keys can't be read out of the browser.
@@ -82,7 +95,7 @@ In Settings → Encryption, each person can set a passphrase that locks their jo
 * Not encrypted: posts, comments, community chat, post and story shares, and who messages whom and when. Phone notifications only say "sent an encrypted message". Encrypted messages can't be filtered or flagged automatically.
 * It needs HTTPS (or `localhost`), because browsers only allow this kind of encryption there. The server sends the code that does the encrypting, so it protects against someone getting the data or backups, not against someone who takes over the running server.
 
-### 17) Your account
+### 18) Your account
 * **Download my data** gives a zip of your posts and journal as Markdown, your photos, videos and files, and everything else as JSON.
 * **Delete my account** removes everything you made. Communities you own pass to their next moderator or member. Comments that have replies stay as "[deleted]".
 * **Weekly digest:** an opt-in email with challenges and replies to your posts, the best posts from people you follow, and what's new in your communities. It goes out on `DIGEST_DAY` (default `mon`) after `DIGEST_HOUR` (default 8). Links in it use `PUBLIC_URL`, or else the address an admin last opened the Server page at.

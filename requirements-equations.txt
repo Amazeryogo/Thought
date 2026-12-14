@@ -1,0 +1,3 @@
+# Equations in posts ($$ … $$). Optional: without Lovebomb, equations show as plain text.
+# Pulls in SymPy, NumPy, SciPy, matplotlib and networkx (about 200 MB).
+lovebomb @ git+https://github.com/Amazeryogo/Lovebomb@43644b3f72af20ad88695d90acd369602c57c5a9055161d2de4d8d859fad34a7

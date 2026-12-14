@@ -22,6 +22,7 @@
                         {% import "_forms.html" as wtf %}
                         {{ wtf.render_field(form.title) }}
                         {{ wtf.render_field(form.content) }}
+                        <p class="form-text mt-n2 mb-3">Equations go between <code>$$</code>, with ranges after a semicolon: <code>$$ f(x) = sin x / x ; x = -10..10 $$</code>. Hover one to see its plot.</p>
                         {% if quote %}
                         <input type="hidden" name="quote" value="{{ quote._id }}">
                         <div class="form-label">Quoting</div>
