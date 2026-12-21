@@ -25,6 +25,7 @@
     <script>try { indexedDB.deleteDatabase('thought-e2e'); } catch (e) {}</script>
     {% endif %}
     {% set feed_url = feed_for() %}{% if feed_url %}<link rel="alternate" type="application/atom+xml" title="Atom feed" href="{{ feed_url }}">{% endif %}
+    {% block head %}{% endblock %}
   </head>
   <body class="{% if session.get('theme') == 'dark' %}dark-mode{% endif %}">
     <nav class="navbar navbar-expand-lg navbar-dark sticky-top">
@@ -40,6 +41,7 @@
             ('/home', 'home', 'Feed'),
             ('/explore', 'explore', 'Discover'),
             ('/journal', 'edit_note', 'Journal'),
+            ('/library', 'local_library', 'Library'),
             ('/me', 'person', 'Profile'),
             ('/messaging/dashboard', 'chat', 'Messages'),
             ('/notifications', 'notifications', 'Notifications'),

@@ -1,0 +1,7 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='css/library.css') }}">
+<script>
+  // Swap the drawn cover for the real one once it has arrived. Covers can take a while.
+  document.addEventListener('load', e => {
+    if (e.target.matches && e.target.matches('.cover img') && e.target.naturalWidth > 1) e.target.parentNode.classList.add('has-image');
+  }, true);
+</script>

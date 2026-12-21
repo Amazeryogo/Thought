@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "library/_macros.html" import cover, folder_options %}
+{% block head %}{% include "library/_head.html" %}{% endblock %}
+{% macro field(name, label, help='', type='text') %}
+<label class="form-label" for="{{ name }}">{{ label }}</label>
+<input class="form-control" id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ book[name] or '' }}" maxlength="{{ longest[name] }}"
+       {% if help %}aria-describedby="{{ name }}-help"{% endif %} {{ kwargs|xmlattr }}>
+{% if help %}<div class="form-text" id="{{ name }}-help">{{ help }}</div>{% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="wrap">
+  <a href="{{ url_for('library', folder=(saved or book).folder_id) }}" class="d-inline-flex align-items-center gap-1 small text-decoration-none mb-3"><span class="material-symbols-outlined fs-6">arrow_back</span>Library</a>
+  <div class="row g-4">
+    {% if saved %}
+    <div class="col-md-4 col-lg-3">
+      <div class="cover-detail">{{ cover(saved) }}</div>
+      <p class="small text-body-secondary mt-3 mb-0">Added {{ saved.added.strftime('%b %d, %Y') }}</p>
+    </div>
+    {% endif %}
+    <div class="{{ 'col-md-8 col-lg-9' if saved else 'col-12' }}">
+      <h1 class="h3 mb-4 text-break">{{ saved.title if saved else 'Add a book' }}</h1>
+      <form method="post" id="book">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+          <div class="col-12">{{ field('title', 'Title', required=true) }}</div>
+          <div class="col-12">{{ field('authors', 'Authors', 'Separate several authors with commas.') }}</div>
+          <div class="col-sm-6">{{ field('isbn', 'ISBN', "Leave empty if the book doesn't have one.") }}</div>
+          <div class="col-sm-6">{{ field('pages', 'Pages', inputmode='numeric') }}</div>
+          <div class="col-sm-6">{{ field('publisher', 'Publisher') }}</div>
+          <div class="col-sm-6">{{ field('published', 'Published') }}</div>
+          <div class="col-sm-6">
+            {{ field('genre', 'Genre', 'Pick one or type your own.', list='genres', autocomplete='off') }}
+            <datalist id="genres">{% for g in genres %}<option value="{{ g }}">{% endfor %}</datalist>
+          </div>
+          <div class="col-sm-6">
+            <label class="form-label" for="folder_id">Folder</label>
+            <select class="form-select" id="folder_id" name="folder_id">{{ folder_options(folders, book.folder_id) }}</select>
+          </div>
+          <div class="col-12">{{ field('subjects', 'Subjects') }}</div>
+          <div class="col-12">{{ field('cover_url', 'Cover image link', type='url') }}</div>
+          <div class="col-12">
+            <label class="form-label" for="notes">Notes</label>
+            <textarea class="form-control" id="notes" name="notes" rows="3" maxlength="{{ longest.notes }}">{{ book.notes or '' }}</textarea>
+          </div>
+        </div>
+      </form>
+      <div class="d-flex flex-wrap gap-2 mt-4">
+        <button class="btn btn-dark rounded-pill px-4" form="book">{{ 'Save changes' if saved else 'Add book' }}</button>
+        <a class="btn btn-outline-dark rounded-pill px-4" href="{{ url_for('library', folder=(saved or book).folder_id) }}">Cancel</a>
+        {% if saved %}
+        <form class="ms-auto" method="post" action="{{ url_for('library_book_delete', book_id=saved._id) }}" onsubmit="return confirm('Remove this book from your library?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-outline-danger rounded-pill px-4">Remove</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

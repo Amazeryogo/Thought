@@ -1,0 +1,36 @@
+{# The drawn cover shows until the real image arrives, or for good if there isn't one. #}
+{% macro cover(book) %}
+<span class="cover">
+  <span class="cover-drawn tone-{{ cover_tone(book) }}" aria-hidden="true">
+    <span class="cover-title">{{ book.title }}</span>
+    <span class="cover-author">{{ book.authors }}</span>
+  </span>
+  {% if book.cover_url %}<img src="{{ cover_src(book.cover_url) }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
+</span>
+{% endmacro %}
+
+{% macro folder_options(folders, chosen=None) %}
+<option value="">No folder</option>
+{% for f in folders %}
+<option value="{{ f._id }}" {{ 'selected' if f._id == chosen }}>{{ f.name }}</option>
+{% endfor %}
+{% endmacro %}
+
+{% macro folder_dialog(id, title, action, button, name='') %}
+<div class="modal fade" id="{{ id }}" tabindex="-1" aria-labelledby="{{ id }}-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <form class="modal-content" method="post" action="{{ action }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body p-4">
+        <h2 class="h5 mb-3" id="{{ id }}-title">{{ title }}</h2>
+        <label class="form-label" for="{{ id }}-name">Name</label>
+        <input class="form-control" id="{{ id }}-name" name="name" value="{{ name }}" maxlength="50" autocomplete="off" required>
+        <div class="d-flex gap-2 mt-4">
+          <button class="btn btn-dark rounded-pill px-3">{{ button }}</button>
+          <button class="btn btn-outline-dark rounded-pill px-3" type="button" data-bs-dismiss="modal">Cancel</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+{% endmacro %}

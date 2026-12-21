@@ -96,11 +96,18 @@ In Settings → Encryption, each person can set a passphrase that locks their jo
 * It needs HTTPS (or `localhost`), because browsers only allow this kind of encryption there. The server sends the code that does the encrypting, so it protects against someone getting the data or backups, not against someone who takes over the running server.
 
 ### 18) Your account
-* **Download my data** gives a zip of your posts and journal as Markdown, your photos, videos and files, and everything else as JSON.
+* **Download my data** gives a zip of your posts and journal as Markdown, your library as a spreadsheet, your photos, videos and files, and everything else as JSON.
 * **Delete my account** removes everything you made. Communities you own pass to their next moderator or member. Comments that have replies stay as "[deleted]".
 * **Weekly digest:** an opt-in email with challenges and replies to your posts, the best posts from people you follow, and what's new in your communities. It goes out on `DIGEST_DAY` (default `mon`) after `DIGEST_HOUR` (default 8). Links in it use `PUBLIC_URL`, or else the address an admin last opened the Server page at.
 
 Journal notes also resurface on the Journal page: notes from this day in earlier years, an old note to revisit, and notes that aren't linked to anything yet.
+
+### 19) Library
+A private catalogue of the books you own, on the Library page. Scan the barcode on the back of a book with your phone or webcam, a photo of it, or a USB or Bluetooth scanner, and the title, authors, publisher, pages, genre and cover are filled in from [Open Library](https://openlibrary.org). You can also type an ISBN, or add a book by hand.
+* Put books in folders, search as you type, sort the shelf, and see how many books of each genre you have.
+* Export everything as CSV or JSON. It's also in **Download my data**, and goes when you delete your account.
+* Only you can see your library. Open Library is sent the ISBN and nothing about you. The first time a cover is shown your browser may load it from there; after that Thought uses its own copy, kept in `COVERS_PATH` (default `DB/covers`; not backed up, because covers are downloaded again when they're needed).
+* Browsers only allow the camera over HTTPS (or on `localhost`).
 
 ### Email
 Password resets and "email me my data" need SMTP settings: `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_DEFAULT_SENDER` (and `MAIL_USE_SSL=true` for port 465). Set `PUBLIC_URL` so emailed links use your public address. Without mail settings, reset links are written to the server log.

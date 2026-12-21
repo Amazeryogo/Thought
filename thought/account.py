@@ -87,6 +87,8 @@ def collect(me):
         "posts": strip(db.postdb.find({"user_id": me})),
         "comments": strip(db.commentdb.find({"user_id": me})),
         "journal": strip(db.journaldb.find({"user_id": me})),
+        "books": strip(db.booksdb.find({"user_id": me})),
+        "book_folders": strip(db.bookfolders.find({"user_id": me})),
         "messages_sent": strip(db.messagesdb.find({"sender": me})),
         "messages_received": strip(db.messagesdb.find({"receiver": me})),
         "community_messages": strip(db.groupmsgs.find({"user_id": me})),
@@ -132,6 +134,9 @@ def build_zip(me, out):
         for p in data["posts"]:
             z.writestr(f"posts/{(p.get('timestamp') or '')[:10]} {_note_name(p.get('title'), used)}",
                        f"# {p.get('title')}\n\n{p.get('content') or ''}\n", compress_type=zipfile.ZIP_DEFLATED)
+        if data["books"]:
+            from thought.library import export_csv
+            z.writestr("library/books.csv", export_csv(me), compress_type=zipfile.ZIP_DEFLATED)
         for sub, label in (("posts", "post-images"), ("images", "gallery"), ("stories", "stories"),
                            ("messages", "message-images")):
             folder = os.path.join(user_dir, sub)
@@ -226,7 +231,7 @@ def delete_account(me):
     db.notificationsdb.delete_many({"sender_id": me})
     for coll, field in (("journaldb", "user_id"), ("storiesdb", "user_id"), ("albumsdb", "user_id"),
                         ("filesdb", "user_id"), ("uploads", "user_id"), ("pushsubs", "user_id"),
-                        ("strikes", "user_id"), ("reposdb", "owner")):
+                        ("strikes", "user_id"), ("booksdb", "user_id"), ("bookfolders", "user_id"), ("reposdb", "owner")):
         getattr(db, coll).delete_many({field: me})
     db.ratelimits.delete_many({"_id": re.compile("^" + re.escape(me) + ":")})
 

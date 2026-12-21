@@ -8,6 +8,7 @@ from thought.core import app, db
 
 RULES = {
     "journal_new": (60, 600), "journal_edit": (120, 600), "journal_publish": (10, 600),
+    "library_scan_isbn": (300, 600), "library_book_new": (60, 600), "library_folder_new": (60, 600),
     "issue_new": (10, 600), "issue_comment": (30, 300), "issue_merge": (10, 300), "send_post": (30, 300),
     "create_post": (10, 600), "edit_post": (30, 600), "deletepost": (20, 600),
     "post_view": (30, 300),
@@ -100,6 +101,8 @@ def _measure(user_id):
     total += sum(_size(m.get("message"), m.get("enc")) for m in db.messagesdb.find({"sender": user_id}))
     total += sum(_size(m.get("text")) for m in db.groupmsgs.find({"user_id": user_id}))
     total += sum(_size(n.get("title"), n.get("body"), n.get("t"), n.get("b")) for n in db.journaldb.find({"user_id": user_id}))
+    from thought.library import FIELDS
+    total += sum(_size(*(b.get(f) for f in FIELDS)) for b in db.booksdb.find({"user_id": user_id}))
     for i in db.issuesdb.find({}):
         if i.get("author") == user_id:
             total += _size(i.get("title"), i.get("body"))

@@ -2140,7 +2140,7 @@ from thought.gallery import (media_with_albums, user_albums, album_from_form, ad
 from thought import uploads
 from thought.limits import text_fits, text_written, text_freed, TEXT_FULL
 from thought.profanity import screen
-from thought import journal, issues, site, twofa, feeds, push, thumbs, schedule, account, wiki, digest, e2e
+from thought import journal, issues, site, twofa, feeds, push, thumbs, schedule, account, wiki, digest, e2e, library
 
 
 def _fix_timestamps():

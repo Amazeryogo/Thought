@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% from "library/_macros.html" import cover, folder_options, folder_dialog %}
+{% block head %}{% include "library/_head.html" %}{% endblock %}
+{% set heading = folder.name if folder else ('No folder' if view.folder == 'none' else 'Library') %}
+
+{% block content %}
+<div class="wrap-wide">
+{% if not total and not folders %}
+  <div class="text-center py-5">
+    <span class="material-symbols-outlined display-4 d-block mb-3 text-body-secondary">local_library</span>
+    <h1 class="h3">Your shelf is empty</h1>
+    <p class="text-body-secondary mx-auto mb-4" style="max-width: 32rem;">Scan the barcode on the back of a book and its title, author, cover and genre are filled in for you. Only you can see your library.</p>
+    <a class="btn btn-dark rounded-pill px-4" href="{{ url_for('library_scan') }}">Scan your first book</a>
+    <p class="small mt-3 mb-0"><a href="{{ url_for('library_book_new') }}">Add one by hand</a></p>
+  </div>
+{% else %}
+  <div class="library">
+    <nav class="folders" aria-label="Folders">
+      {% macro folder_link(value, name, count) %}
+      <a href="{{ url_for('library', folder=value or None) }}" {% if view.folder == value %}aria-current="page"{% endif %}>
+        <span class="text-truncate">{{ name }}</span> <span class="count">{{ count }}</span>
+      </a>
+      {% endmacro %}
+      {{ folder_link('', 'All books', total) }}
+      {% for f in folders %}{{ folder_link(f._id, f.name, filed[f._id]) }}{% endfor %}
+      {% if folders and unfiled %}{{ folder_link('none', 'No folder', unfiled) }}{% endif %}
+      <button type="button" data-bs-toggle="modal" data-bs-target="#new-folder">+ New folder</button>
+    </nav>
+
+    <div class="library-main">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <h1 class="h2 mb-0 me-auto text-break">{{ heading }}</h1>
+        <a class="btn btn-dark rounded-pill d-flex align-items-center gap-1" href="{{ url_for('library_scan', folder=folder._id if folder) }}"><span class="material-symbols-outlined fs-5">barcode_scanner</span>Scan books</a>
+        <button class="btn btn-outline-dark rounded-pill" id="select" type="button" aria-pressed="false">Select</button>
+        <div class="dropdown">
+          <button class="btn btn-outline-dark rounded-pill dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">More</button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="{{ url_for('library_book_new', folder=folder._id if folder) }}">Add a book by hand</a></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><a class="dropdown-item" href="{{ url_for('library_export', kind='csv') }}">Export all as CSV (Excel, Sheets)</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('library_export', kind='json') }}">Export all as JSON</a></li>
+            {% if folder %}
+            <li><hr class="dropdown-divider"></li>
+            <li><button class="dropdown-item" type="button" data-bs-toggle="modal" data-bs-target="#rename-folder">Rename folder</button></li>
+            <li>
+              <form method="post" action="{{ url_for('library_folder_delete', folder_id=folder._id) }}" onsubmit="return confirm('Delete this folder? The books in it stay in your library.')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="dropdown-item text-danger">Delete folder</button>
+              </form>
+            </li>
+            {% endif %}
+          </ul>
+        </div>
+      </div>
+
+      <form class="d-flex flex-wrap flex-sm-nowrap gap-2 mb-3" id="library-search" role="search">
+        {% if view.folder %}<input type="hidden" name="folder" value="{{ view.folder }}">{% endif %}
+        {% if view.genre %}<input type="hidden" name="genre" value="{{ view.genre }}">{% endif %}
+        <input class="form-control" type="search" name="q" value="{{ view.q }}" maxlength="100" placeholder="Title, author, genre, notes or ISBN" aria-label="Search {{ heading }}" autocomplete="off">
+        <select class="form-select w-auto" name="sort" aria-label="Sort by">
+          {% for key, label in sorts.items() %}
+          <option value="{{ key }}" {{ 'selected' if key == view.sort }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <noscript><button class="btn btn-outline-dark">Search</button></noscript>
+      </form>
+
+      {# static/js/library.js replaces everything in here as you type in the search box. #}
+      <div id="results">
+        {% if genres %}
+        <nav class="genres" aria-label="Genres">
+          {% for name, count in genres %}
+          {% set value = name or 'none' %}
+          {% set active = view.genre|lower == value|lower %}
+          <a href="{{ link(genre=None if active else value) }}" {% if active %}aria-current="true"{% endif %}>{{ name or 'No genre' }} <span class="count">{{ count }}</span></a>
+          {% endfor %}
+        </nav>
+        {% endif %}
+
+        <p class="text-body-secondary mb-0" role="status">
+          {% if books %}{{ books|length }} book{{ '' if books|length == 1 else 's' }}{% if view.q %} matching “{{ view.q }}”{% endif %}
+          {%- elif view.q or view.genre %}No books match. Try another word, or <a href="{{ url_for('library') }}">show all books</a>.
+          {%- else %}Nothing here yet. <a href="{{ url_for('library_scan', folder=folder._id if folder) }}">Scan books{{ ' into this folder' if folder }}</a>{% if folder and total %}, or choose Select on another page to move books here{% endif %}.{% endif %}
+        </p>
+
+        <form method="post" action="{{ url_for('library_move') }}" id="move">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ link() }}">
+          <ul class="shelf list-unstyled">
+            {% for book in books %}
+            <li>
+              <a class="book" href="{{ url_for('library_book', book_id=book._id) }}">
+                <span class="stand">{{ cover(book) }}</span>
+                <span class="book-title">{{ book.title }}</span>
+                <span class="book-author">{{ book.authors or 'Author unknown' }}</span>
+              </a>
+              <label class="pick"><input class="form-check-input" type="checkbox" name="book" value="{{ book._id }}" aria-label="Select {{ book.title }}"></label>
+            </li>
+            {% endfor %}
+          </ul>
+          <div class="move-bar">
+            <span id="picked" role="status">0 selected</span>
+            <button class="btn btn-sm btn-outline-dark rounded-pill" id="select-all" type="button">Select all</button>
+            <label class="ms-auto" for="move-folder">Move to</label>
+            <select class="form-select form-select-sm w-auto" id="move-folder" name="folder_id">{{ folder_options(folders) }}</select>
+            <button class="btn btn-sm btn-dark rounded-pill px-3" id="move-button" disabled>Move</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  {{ folder_dialog('new-folder', 'New folder', url_for('library_folder_new'), 'Create folder') }}
+  {% if folder %}{{ folder_dialog('rename-folder', 'Rename folder', url_for('library_folder_rename', folder_id=folder._id), 'Rename', folder.name) }}{% endif %}
+  <script src="{{ url_for('static', filename='js/library.js') }}"></script>
+{% endif %}
+</div>
+{% endblock %}

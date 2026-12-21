@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "library/_macros.html" import folder_options %}
+{% block head %}{% include "library/_head.html" %}{% endblock %}
+
+{% block content %}
+<div class="wrap-wide">
+  <a href="{{ url_for('library', folder=chosen) }}" class="d-inline-flex align-items-center gap-1 small text-decoration-none mb-2"><span class="material-symbols-outlined fs-6">arrow_back</span>Library</a>
+  <h1 class="h2 mb-4">Scan books</h1>
+  <div class="row g-4 g-lg-5">
+    <section class="col-lg-6" aria-label="Scanner">
+      {% if folders %}
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <label class="text-nowrap" for="folder">Save books to</label>
+        <select class="form-select" id="folder">{{ folder_options(folders, chosen) }}</select>
+      </div>
+      {% endif %}
+      <div class="viewfinder" id="viewfinder">
+        <video id="camera" muted playsinline hidden></video>
+        <p id="camera-hint">Point the camera at the barcode on the back of the book. Each one is saved as soon as it's read, so you can go straight to the next.</p>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        <button class="btn btn-dark rounded-pill px-4" id="camera-toggle" type="button">Start camera</button>
+        <input class="visually-hidden" id="photo" type="file" accept="image/*">
+        <label class="btn btn-outline-dark rounded-pill px-4" for="photo">Use a photo</label>
+      </div>
+      <div class="alert alert-warning mt-3 mb-0" id="scanner-message" role="alert" hidden></div>
+
+      <form class="mt-4" id="isbn-form">
+        <label class="form-label" for="isbn">Or type the ISBN</label>
+        <div class="input-group">
+          <input class="form-control" id="isbn" autocomplete="off" maxlength="40" placeholder="9780140328721" aria-describedby="isbn-help" required>
+          <button class="btn btn-dark px-4">Add</button>
+        </div>
+        <div class="form-text" id="isbn-help">USB and Bluetooth barcode scanners work here too: click the box and scan. No ISBN? <a href="{{ url_for('library_book_new', folder=chosen) }}">Add the book by hand</a>.</div>
+      </form>
+    </section>
+
+    <section class="col-lg-6" aria-labelledby="scanned-heading">
+      <h2 class="h5" id="scanned-heading">This session <span class="text-body-secondary fw-normal" id="added-count"></span></h2>
+      <p class="text-body-secondary" id="nothing-yet">Books you scan show up here.</p>
+      <ul class="scanned list-unstyled mb-0" id="scanned" aria-live="polite" data-url="{{ url_for('library_scan_isbn') }}"></ul>
+    </section>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/iife/ponyfill.js"
+        integrity="sha384-SC+eeXw6D/wcY+7WXZ/FOrAewXC8KjstorLGl/wE/i/pnh5n3WzfaIuDyOHylAof" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/library-scan.js') }}"></script>
+{% endblock %}
