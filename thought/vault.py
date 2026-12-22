@@ -23,15 +23,29 @@ _SET_TAG, _GET_TAG = 0x11, 0x10
 _lib = None
 
 
+def _places():
+    """Where to look for libcrypto, best first."""
+    if sys.platform != "darwin":
+        return [ctypes.util.find_library("crypto"), "libcrypto.so.3", "libcrypto.so"]
+    # macOS kills any program that loads /usr/lib/libcrypto.dylib, and that's the one find_library picks.
+    # Python's own ssl module is linked to a proper OpenSSL, which can be reached through it.
+    try:
+        import _ssl
+        ours = getattr(_ssl, "__file__", None)
+    except ImportError:
+        ours = None
+    return [ours, "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib", "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib"]
+
+
 def lib():
     global _lib
     if _lib is None:
-        names = [ctypes.util.find_library("crypto"), "libcrypto.so.3", "libcrypto.so", "libcrypto.dylib"]
-        for name in filter(None, names):
+        for name in filter(None, _places()):
             try:
                 L = ctypes.CDLL(name)
+                L.EVP_aes_256_gcm
                 break
-            except OSError:
+            except (OSError, AttributeError):
                 continue
         else:
             raise RuntimeError("OpenSSL's libcrypto isn't available, so backups can't be encrypted.")
