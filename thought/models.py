@@ -66,7 +66,7 @@ class User(UserMixin):
             else:
                 return ls
 
-        now = bruh.utcnow()
+        now = bruh.now()
         if ls.tzinfo is not None and now.tzinfo is None:
             now = now.replace(tzinfo=ls.tzinfo)
         elif ls.tzinfo is None and now.tzinfo is not None:

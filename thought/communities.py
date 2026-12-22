@@ -9,6 +9,7 @@ from thought.auth import login_required, current_user
 from werkzeug.utils import secure_filename
 
 from thought.core import app, db, ASCENDING, DESCENDING
+from thought.formlib import json_body
 from thought.models import User, Notification, get_username
 from thought.moderation import has_perm, auto_flag, name_is_clean
 from thought.profanity import filter_profanity
@@ -449,7 +450,7 @@ def group_messages(group_id):
     if request.method == "POST":
         if not can(g, "chat"):
             return jsonify({"error": "You don't have permission to chat here."}), 403
-        text = ((request.get_json(silent=True) or {}).get("text") or "").strip()
+        text = str(json_body().get("text") or "").strip()
         if text and not text_fits(current_user._id, text):
             return jsonify({"error": TEXT_FULL}), 413
         if not text or len(text) > CHAT_MAX:
