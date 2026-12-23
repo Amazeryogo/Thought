@@ -11,6 +11,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import NotFound
 
 from thought.core import app, db, IMAGED
+from thought.formlib import json_body
 from thought.profanity import filter_profanity
 from thought import files as filestore
 from thought.routes import gallery_dir, allowed_file
@@ -98,7 +99,7 @@ def _err(message, status=400):
 @login_required
 def upload_start():
     _purge_stale()
-    body = request.get_json(silent=True) or {}
+    body = json_body()
     target, name = body.get("target"), str(body.get("name") or "").rsplit("/", 1)[-1][:200]
     try:
         size = int(body.get("size"))
@@ -194,7 +195,7 @@ def upload_finish(upload_id):
         return _err("Upload not found. Start again.", 404)
     if _received(up) != up["size"]:
         return jsonify(ok=False, received=_received(up), error="incomplete"), 409
-    body = request.get_json(silent=True) or {}
+    body = json_body()
     finish = {"gallery": _finish_gallery, "files": _finish_files,
               "story": _finish_story, "group": _finish_group}[up["target"]]
     try:
@@ -277,7 +278,7 @@ def _finish_group(up, body):
 @app.route("/api/gallery/albums", methods=["POST"])
 @login_required
 def api_new_album():
-    name = str((request.get_json(silent=True) or {}).get("name") or "").strip()[:60]
+    name = str(json_body().get("name") or "").strip()[:60]
     if not name:
         return _err("Give the album a name.")
     if not name_is_clean(name):

@@ -6,6 +6,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let lastMessageId = null;
     let isPolling = false;
+    let pollAgain = false;   // something was sent while a poll was already on its way
+    let offline = false;
     let sealed = null;   // the conversation key, once both people have encryption and this browser is unlocked
     let mustSeal = false;
     const lockBox = document.getElementById("e2e-box");
@@ -52,6 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function appendMessage(msg, prepend = false) {
+        if (document.getElementById(`msg-${msg._id}`)) return;
         const isSent = msg.sender === CURRENT_USER;
         const msgWrapper = document.createElement("div");
         msgWrapper.classList.add("d-flex", "flex-column", "mb-3", "message-wrapper");
@@ -147,8 +150,6 @@ document.addEventListener('DOMContentLoaded', () => {
             chatBox.appendChild(msgWrapper);
             chatBox.scrollTop = chatBox.scrollHeight;
         }
-
-        lastMessageId = msg._id;
     }
 
     async function deleteMessage(msgId) {
@@ -227,13 +228,26 @@ document.addEventListener('DOMContentLoaded', () => {
             if (Array.isArray(messages) && messages.length > 0) {
                 if (force) chatBox.innerHTML = "";
                 messages.forEach(msg => appendMessage(msg));
+                lastMessageId = messages[messages.length - 1]._id;
             }
-            statusText.innerText = "Online";
+            if (offline) { offline = false; showPresence(); }
         } catch (e) {
             console.error("Polling failed", e);
+            offline = true;
             statusText.innerText = "Connection lost...";
         } finally {
             isPolling = false;
+            if (pollAgain) { pollAgain = false; pollMessages(); }
+        }
+    }
+
+    // When the other person was last here.
+    async function showPresence() {
+        try {
+            const res = await fetch(`/api/user/${encodeURIComponent(OTHER_NAME)}/status`);
+            if (res.ok && !offline) statusText.innerText = (await res.json()).text;
+        } catch (e) {
+            console.error("Presence check failed", e);
         }
     }
 
@@ -244,6 +258,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (mustSeal && !sealed) return;
         chatInput.value = "";
+        const notSent = why => {
+            if (!chatInput.value) chatInput.value = message;
+            alert(why || "Your message wasn't sent. Try again.");
+        };
         try {
             const body = sealed ? { recipient: RECIPIENT, enc: await E2E.sealFor(RECIPIENT, message) }
                                 : { recipient: RECIPIENT, message: message };
@@ -253,16 +271,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify(body)
             });
             const data = await res.json();
-            if (data.success) {
-                appendMessage(data.message);
-            }
+            if (!data.success) return notSent(data.error);
+            // Fetch it back rather than adding it here, so anything they sent meanwhile lands in order.
+            pollAgain = isPolling;
+            pollMessages();
         } catch (e) {
             console.error("Send failed", e);
+            notSent();
         }
     });
 
     setUpSealing().catch(e => console.error("Encryption check failed", e)).finally(() => {
         pollMessages();
         setInterval(pollMessages, 3000);
+        setInterval(showPresence, 15000);
     });
 });

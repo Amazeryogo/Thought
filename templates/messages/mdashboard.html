@@ -64,21 +64,18 @@
 </style>
 <script>
     document.addEventListener('DOMContentLoaded', () => {
-        let lastUpdate = Date.now();
+        let shown = null;
         async function checkUpdates() {
             try {
                 const res = await fetch("/api/conversations");
                 const data = await res.json();
-                // Simple strategy: reload if any unread count > 0 and we haven't reloaded recently
-                // Or if the last message ID of the first conversation changed
-                if (data.length > 0) {
-                    const firstConv = data[0];
-                    if (firstConv.unread_count > 0) {
-                        location.reload();
-                    }
-                }
+                // Reload when a conversation gets a new message or is read somewhere else
+                const now = JSON.stringify(data.map(c => [c.last_message._id, c.unread_count]));
+                if (shown !== null && now !== shown) location.reload();
+                shown = now;
             } catch (e) { console.error(e); }
         }
+        checkUpdates();
         setInterval(checkUpdates, 5000);
     });
 </script>

@@ -10,6 +10,7 @@ import json
 from datetime import datetime as dt, timedelta
 from thought.core import app, db, DESCENDING
 from thought.access import can_see_post, visible
+from thought.formlib import json_body
 from thought.ideas import quoted, KINDS
 from thought import mailer, md, equations
 from markupsafe import Markup
@@ -201,7 +202,7 @@ def poll_vote(post_id):
         return jsonify({"success": False, "message": "This post has no poll."}), 404
 
     options = poll.get('options', [])
-    option_index = (request.get_json(silent=True) or {}).get('option')
+    option_index = json_body().get('option')
     if isinstance(option_index, bool) or not isinstance(option_index, int) or not 0 <= option_index < len(options):
         return jsonify({"success": False, "message": "Invalid option."}), 400
 
@@ -244,14 +245,10 @@ def user_active():
 def user_status(username):
     user = User.get_by_username(username)
     if not user:
-        return jsonify({"online": False, "last_seen": "Never"}), 404
-    if user.last_seen and isinstance(user.last_seen, dt):
-        is_online = (dt.utcnow() - user.last_seen).total_seconds() < 60
-        last_seen_str = user.last_seen.strftime("%I:%M %p - %b %d, %Y")
-    else:
-        is_online = False
-        last_seen_str = "Never"
-    return jsonify({"online": is_online, "last_seen": last_seen_str})
+        return jsonify({"online": False, "last_seen": "Never", "text": "Never"}), 404
+    text = user.last_live()
+    last_seen = user.last_seen.strftime("%I:%M %p - %b %d, %Y") if isinstance(user.last_seen, dt) else "Never"
+    return jsonify({"online": text == "Online", "last_seen": last_seen, "text": text})
 
 
 @app.route("/post/<post_id>", methods=["GET", "POST"])
@@ -906,7 +903,7 @@ def block_user(username):
 @app.route("/react/<post_id>", methods=['POST'])
 @login_required
 def post_react(post_id):
-    reaction_type = str((request.get_json(silent=True) or {}).get('type') or '')
+    reaction_type = str(json_body().get('type') or '')
     post = db.postdb.find_one({"_id": post_id})
     if not re.fullmatch(r"[a-z_]{1,20}", reaction_type) or not post or not can_see_post(post):
         return jsonify({"success": False}), 400
@@ -920,7 +917,7 @@ def post_react(post_id):
 @app.route("/report/<type>/<id>", methods=['POST'])
 @login_required
 def report_content(type, id):
-    reason = request.json.get('reason', 'No reason provided')
+    reason = str(json_body().get('reason') or 'No reason provided')
     db.reportsdb.insert_one({
         "type": type,
         "target_id": id,
@@ -934,6 +931,9 @@ def report_content(type, id):
 @app.route("/api/post/<post_id>/view", methods=['POST'])
 @login_required
 def track_view(post_id):
+    post = db.postdb.find_one({"_id": post_id})
+    if not post or not can_see_post(post):
+        return jsonify({"success": False, "error": "Post not found"}), 404
     db.postdb.update_one({"_id": post_id}, {"$inc": {"views": 1}})
     return jsonify({"success": True})
 
@@ -1167,6 +1167,7 @@ def message_page(username):
 @app.route("/api/messages")
 @login_required
 def get_messages():
+    """Up to 50 messages with someone, oldest first: the latest ones, those `before` a message, or those `after` it."""
     user2 = request.args.get("with")
     before = request.args.get("before")
     after = request.args.get("after")
@@ -1175,35 +1176,36 @@ def get_messages():
 
     query = {"$or": [{"sender": current_user._id, "receiver": user2}, {"sender": user2, "receiver": current_user._id}]}
 
-    if before:
-        before_msg = db.messagesdb.find_one({"_id": before})
-        if before_msg: query["timestamp"] = {"$lt": before_msg["timestamp"]}
-    elif after:
-        after_msg = db.messagesdb.find_one({"_id": after})
-        if after_msg: query["timestamp"] = {"$gt": after_msg["timestamp"]}
+    # If the message was deleted or is from another chat, you get the latest ones instead.
+    cursor = db.messagesdb.find_one({"_id": before or after, **query}) if before or after else None
+    newer = bool(cursor) and not before
+    if cursor:
+        query["timestamp"] = {"$gt" if newer else "$lt": cursor["timestamp"]}
 
-    chats = list(db.messagesdb.find(query).sort("timestamp", -1).limit(50))
-    if not after:
+    # Catching up starts from the oldest new message, so a long gap is filled page by page.
+    chats = list(db.messagesdb.find(query).sort("timestamp", 1 if newer else DESCENDING).limit(50))
+    if not newer:
         chats.reverse()
 
     Messages.mark_as_read(user2, current_user._id)
-    db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.utcnow()}})
+    db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.now()}})
 
     return jsonify([Messages(**m).json() for m in chats])
 
 @app.route("/api/messages/send", methods=["POST"])
 @login_required
 def send_dm():
-    data = request.get_json()
-    recipient = data.get("recipient")
-    sealed = data.get("enc")
+    data = json_body()
+    recipient, text, sealed = data.get("recipient"), data.get("message"), data.get("enc")
+    if not isinstance(recipient, str) or not (sealed or isinstance(text, str)):
+        return jsonify({"success": False, "error": "Missing data"}), 400
     if sealed:
         # Sealed in the browser: the server can't read it, so it can't filter or flag it either.
         if not (e2e.is_on(current_user._id) and e2e.is_on(recipient)):
             return jsonify({"success": False, "error": "Encryption isn't set up for this conversation."}), 409
         sealed, content = e2e._b64(sealed, 20000), ""
     else:
-        content = filter_profanity(data.get("message"))
+        content = filter_profanity(text)
 
     if not recipient or not (content or sealed):
         return jsonify({"success": False, "error": "Missing data"}), 400
@@ -1211,21 +1213,21 @@ def send_dm():
         return jsonify({"success": False, "error": TEXT_FULL}), 413
 
     recipient_user = User.get_by_id(recipient)
-    if recipient_user:
-        if current_user._id in recipient_user.blocked_users or recipient in current_user.json().get('blocked_users', []):
-            return jsonify({"success": False, "error": "Message blocked."}), 403
+    if not recipient_user:
+        return jsonify({"success": False, "error": "That account doesn't exist any more."}), 404
+    if current_user._id in recipient_user.blocked_users or recipient in current_user.json().get('blocked_users', []):
+        return jsonify({"success": False, "error": "Message blocked."}), 403
 
     msg = Messages.send_message(sender=current_user._id, receiver=recipient, message=content, enc=sealed)
     text_written(current_user._id, content, sealed)
     if not sealed:
-        auto_flag('message', msg.get('_id'), current_user._id, data.get("message"))
-    db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.utcnow()}})
+        auto_flag('message', msg.get('_id'), current_user._id, text)
+    db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_seen": dt.now()}})
     return jsonify({"success": True, "message": msg})
 
 @app.route('/save_theme', methods=['POST'])
 def save_theme():
-    data = request.get_json()
-    theme = data.get('theme')
+    theme = json_body().get('theme')
     if theme in ['light', 'dark']:
         session['theme'] = theme
         return jsonify({'status': 'success'})
@@ -1239,25 +1241,31 @@ def conversations_api():
     res = []
     for c in conversations:
         res.append({
-            "username": c["_id"],
+            "user_id": c["_id"],
+            "username": get_username(c["_id"]),
             "last_message": Messages(**c["last_message"]).json(),
             "unread_count": c["unread_count"],
             "avatar": User.avatar(c["_id"])
         })
     return jsonify(res)
 
+EMOJI_MAX = 16   # families and flags are one emoji but many characters
+
+
 @app.route("/api/message/react", methods=["POST"])
 @login_required
 def react_message():
-    data = request.get_json()
+    data = json_body()
     message_id = data.get("message_id")
     emoji = data.get("emoji")
 
-    if not message_id or not emoji:
+    if not isinstance(message_id, str) or not isinstance(emoji, str) or not message_id or not emoji:
         return jsonify({"success": False, "error": "Missing data"}), 400
+    if emoji.isascii() or len(emoji) > EMOJI_MAX:
+        return jsonify({"success": False, "error": "React with an emoji."}), 400
 
     message = db.messagesdb.find_one({"_id": message_id})
-    if not message:
+    if not message or current_user._id not in (message["sender"], message["receiver"]):
         return jsonify({"success": False, "error": "Message not found"}), 404
 
     reactions = message.get("reactions", {})
@@ -1761,7 +1769,7 @@ def export_data():
     mailer.send_in_background(mailer.build(current_user.email, "Your Thought data", body,
                                            attachments=[(filename, "application/json", payload)]), "data export")
 
-    db.userdb.update_one({"_id": me}, {"$set": {"last_data_export": dt.now()}})
+    db.userdb.update_one({"_id": current_user._id}, {"$set": {"last_data_export": dt.now()}})
     flash(f"Your data is on its way to {current_user.email}.", "success")
     return redirect(url_for('settings'))
 

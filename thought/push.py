@@ -12,7 +12,7 @@ from flask import request, jsonify, send_from_directory, render_template, url_fo
 
 from thought.auth import login_required, current_user
 from thought.core import app, db, DESCENDING
-from thought.formlib import check_csrf
+from thought.formlib import check_csrf, json_body
 from thought.models import get_username
 
 P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
@@ -165,7 +165,7 @@ def push_key():
 @login_required
 def push_subscribe():
     check_csrf()
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     endpoint = str(data.get("endpoint") or "")[:1000]
     if not allowed(endpoint):
         return jsonify(ok=False, error="That push service isn't supported."), 400
@@ -180,7 +180,7 @@ def push_subscribe():
 @login_required
 def push_unsubscribe():
     check_csrf()
-    endpoint = str((request.get_json(silent=True) or {}).get("endpoint") or "")
+    endpoint = str(json_body().get("endpoint") or "")
     db.pushsubs.delete_one({"_id": hashlib.sha256(endpoint.encode()).hexdigest(), "user_id": current_user._id})
     return jsonify(ok=True)
 

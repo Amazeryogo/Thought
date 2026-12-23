@@ -10,12 +10,12 @@ import base64
 import re
 from datetime import datetime
 
-from flask import render_template, request, jsonify, abort, redirect, url_for, flash
+from flask import render_template, jsonify, abort, redirect, url_for, flash
 from werkzeug.security import check_password_hash
 
 from thought.auth import login_required, current_user
 from thought.core import app, db, DESCENDING
-from thought.formlib import check_csrf
+from thought.formlib import check_csrf, json_body
 from thought.limits import hit, text_fits, text_written, text_freed, TEXT_FULL
 
 B64 = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
@@ -68,7 +68,7 @@ def e2e_me():
 @login_required
 def e2e_setup():
     check_csrf()
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     reset = bool(data.get("reset"))
     existing = keys_of(current_user._id)
     if existing and not reset:
@@ -100,7 +100,7 @@ def e2e_passphrase():
     check_csrf()
     if not is_on(current_user._id):
         abort(409)
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     try:
         iterations = int(data.get("iter"))
     except (TypeError, ValueError):
@@ -169,7 +169,7 @@ def journal_save():
     check_csrf()
     if not is_on(current_user._id):
         abort(409)
-    items = (request.get_json(silent=True) or {}).get("notes")
+    items = json_body().get("notes")
     if not isinstance(items, list) or not 1 <= len(items) <= BATCH_MAX:
         abort(400)
     now, ids = datetime.now(), []
@@ -199,7 +199,7 @@ def journal_publish_plain():
     check_csrf()
     import uuid
     from thought.journal import LINK
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     title = str(data.get("title") or "").strip()[:120] or "Untitled"
     body = LINK.sub(lambda m: m.group(1), str(data.get("body") or ""))[:50000]
     if not text_fits(current_user._id, title, body):
@@ -241,12 +241,14 @@ def messages_pending():
 def messages_seal():
     check_csrf()
     me = current_user._id
-    items = (request.get_json(silent=True) or {}).get("items")
+    items = json_body().get("items")
     if not isinstance(items, list) or len(items) > 500:
         abort(400)
     done = 0
     for item in items:
-        m = db.messagesdb.find_one({"_id": str((item or {}).get("_id") or "")})
+        if not isinstance(item, dict):
+            abort(400)
+        m = db.messagesdb.find_one({"_id": str(item.get("_id") or "")})
         if not m or me not in (m["sender"], m["receiver"]) or m.get("enc"):
             continue
         peer = m["receiver"] if m["sender"] == me else m["sender"]

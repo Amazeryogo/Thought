@@ -21,6 +21,12 @@ def check_csrf():
         abort(400)
 
 
+def json_body():
+    """The JSON object sent with this request, or {} if there isn't one (nothing, broken JSON, a list…)."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
 def _attrs(kw):
     out = []
     for k, v in kw.items():

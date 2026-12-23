@@ -9,6 +9,7 @@ from thought.auth import login_required, current_user
 from werkzeug.utils import secure_filename
 
 from thought.core import app, db, IMAGED, ASCENDING
+from thought.formlib import json_body
 from thought.models import User, Messages, get_username
 from thought.moderation import auto_flag, name_is_clean
 from thought.limits import text_fits, text_written, TEXT_FULL
@@ -431,7 +432,7 @@ def story_reply(story_id):
     s = _live_story(story_id)
     if not story_allows(s, "allow_replies"):
         return _err("Replies are turned off for this story.", 403)
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     from thought import e2e
     sealed = data.get("enc")
     if sealed:
@@ -458,7 +459,7 @@ def story_share(story_id):
     s = _live_story(story_id)
     if not story_allows(s, "allow_shares"):
         return _err("Sharing is turned off for this story.", 403)
-    to = User.get_by_username(str((request.get_json(silent=True) or {}).get("to") or "").strip().lstrip("@"))
+    to = User.get_by_username(str(json_body().get("to") or "").strip().lstrip("@"))
     if not to or to._id == current_user._id:
         return _err("Pick someone to send it to.")
     if current_user._id in (to.blocked_users or []) or to._id in current_user.json().get("blocked_users", []):
@@ -478,7 +479,7 @@ def story_settings(story_id):
     if not s:
         abort(404)
     current = {k: story_allows(s, k) for k in STORY_OPTIONS}
-    opts = _options_from(request.get_json(silent=True) or {}, current)
+    opts = _options_from(json_body(), current)
     db.storiesdb.update_one({"_id": story_id}, {"$set": opts})
     return jsonify(ok=True, **opts)
 

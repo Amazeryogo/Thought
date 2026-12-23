@@ -8,6 +8,7 @@ from flask import render_template, request, jsonify, abort
 from thought.access import can_see_post, visible
 from thought.auth import login_required, current_user
 from thought.core import app, db, DESCENDING
+from thought.formlib import json_body
 from thought.models import User, Messages, get_username
 
 try:
@@ -131,7 +132,7 @@ def send_post(post_id):
     p = db.postdb.find_one({"_id": post_id})
     if not p or not can_see_post(p):
         abort(404)
-    name = str((request.get_json(silent=True) or {}).get("to") or "").strip().lstrip("@")
+    name = str(json_body().get("to") or "").strip().lstrip("@")
     to = User.get_by_username(name) if name else None
     if not to or to._id == current_user._id:
         return jsonify(error="Pick someone to send it to."), 400
